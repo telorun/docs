@@ -33,24 +33,68 @@ export function redirectOf(redirects: Map<string, Redirect>, address: string, ha
   return plain.to.includes("#") ? plain.to : `${plain.to}${hash}`;
 }
 
-/** What is wrong with the lines, given the pages each edition lists and the addresses it answers at. */
+const EXTERNAL = /^https?:/;
+
+/** Follows lines whose left side the edition has no page at, so one redirect leads straight there. */
+function destination(redirects: Map<string, Redirect>, to: string, answered: Set<string>): string {
+  const seen = new Set<string>();
+  let at = to;
+  while (!EXTERNAL.test(at)) {
+    const [address, hash] = at.split("#");
+    const next = answered.has(address) || seen.has(at) ? null : redirectOf(redirects, address, hash ? `#${hash}` : "");
+    if (next === null) break;
+    seen.add(at);
+    at = next;
+  }
+  return at;
+}
+
+/**
+ * The lines as one edition applies them. A line whose left side is a page the edition has is left
+ * out: the page is there, and the line is for a version without it.
+ */
+export function redirectsFor(redirects: Map<string, Redirect>, answered: Set<string>): Map<string, Redirect> {
+  return new Map(
+    [...redirects]
+      .filter(([from]) => from.includes("#") || !answered.has(from))
+      .map(([from, { to, line }]) => [from, { to: destination(redirects, to, answered), line }]),
+  );
+}
+
+/**
+ * The headings of a page that lead elsewhere. A heading the page still has stays, and so does one
+ * whose new page this edition does not have.
+ */
+export function headingForwards(
+  redirects: Map<string, Redirect>,
+  address: string,
+  headings: Set<string>,
+  answered: Set<string>,
+): [string, string][] {
+  return [...redirects].flatMap(([from, { to }]): [string, string][] => {
+    if (!from.startsWith(`${address}#`)) return [];
+    const heading = from.slice(address.length + 1);
+    if (headings.has(heading) || !(EXTERNAL.test(to) || answered.has(to.split("#")[0]))) return [];
+    return [[heading, to]];
+  });
+}
+
+/** What is wrong with the lines, given the addresses each edition answers at. */
 export function redirectProblems(
   redirects: Map<string, Redirect>,
-  editions: { listed: Set<string>; answered: Set<string> }[],
+  editions: Set<string>[],
 ): { line: number; message: string }[] {
   const problems: { line: number; message: string }[] = [];
   for (const [from, { to, line }] of redirects) {
     const report = (message: string) => problems.push({ line, message });
     if (!ADDRESS.test(from.split("#")[0])) report(`${from} is not an address`);
-    // A line naming a heading only forwards it, from the page that stays at the address.
-    if (!from.includes("#") && editions.some(({ listed }) => listed.has(from))) {
-      report(`${from} is a listed address, and the redirect would hide its page`);
-    }
-    if (/^https?:/.test(to)) continue;
+    if (EXTERNAL.test(to)) continue;
     // Without its address a redirect loses what it was written for.
-    if (!editions.some(({ answered }) => answered.has(to.split("#")[0]))) {
-      report(`${from} leads to ${to}, which is no address of the documentation`);
-    }
+    const leads = editions.some((answered) => {
+      const at = destination(redirects, to, answered);
+      return EXTERNAL.test(at) || answered.has(at.split("#")[0]);
+    });
+    if (!leads) report(`${from} leads to ${to}, which is no address of the documentation`);
   }
   return problems;
 }

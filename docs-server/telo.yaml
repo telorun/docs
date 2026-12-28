@@ -216,14 +216,16 @@ steps:
               WHEN instr(t.target, '#') > 0 THEN substr(t.target, instr(t.target, '#') + 1)
               WHEN t.source = h.path THEN h.anchor ELSE '' END,
             h.n + 1
-          FROM hop h JOIN redirects t ON t.source = CASE
-            WHEN h.anchor <> '' AND EXISTS (SELECT 1 FROM redirects x WHERE x.source = h.path || '#' || h.anchor)
+          FROM hop h JOIN redirects t ON t.telo = ? AND t.source = CASE
+            WHEN h.anchor <> '' AND EXISTS (SELECT 1 FROM redirects x WHERE x.telo = ? AND x.source = h.path || '#' || h.anchor)
             THEN h.path || '#' || h.anchor ELSE h.path END
           WHERE h.n < 10)
         SELECT path, anchor FROM hop ORDER BY n DESC LIMIT 1
       bindings:
         - !cel "steps.page.result.path"
         - !cel "steps.parts.result.anchor"
+        - !cel "steps.edition.result.rows[0].telo"
+        - !cel "steps.edition.result.rows[0].telo"
   - name: kind
     invoke: { kind: SQLite.Query, connection: !ref index }
     inputs:

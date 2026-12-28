@@ -1,4 +1,5 @@
 // Cloudflare's `_redirects` and `_headers`, and the limits it holds them to.
+import { addressWithBase } from "../link-resolution.ts";
 import type { Redirect } from "../redirects.ts";
 
 export const LIMITS = { staticRedirects: 2000, dynamicRedirects: 100, headerRules: 100, line: 1000 };
@@ -8,15 +9,35 @@ const dynamic = (from: string) => from.includes("*") || from.includes("/:");
 /** `.md` beside a page's address, so a companion moves with its page; the home's is `/index.md`. */
 const companion = (address: string) => (address === "/" ? "/index.md" : `${address}.md`);
 
-export function redirectRules(redirects: Map<string, Redirect>, options: { candidateOpen: boolean }): string {
+export interface EditionRedirects {
+  /** `""`, or `/next`. */
+  base: string;
+  /** The lines as that edition applies them. */
+  redirects: Map<string, Redirect>;
+  /** The paths the edition answers at, unprefixed; a prefixed edition's lines lead nowhere else. */
+  answered: Set<string>;
+}
+
+const EXTERNAL = /^https?:/;
+
+/** The current edition's rules and, while a candidate is open, the `/next` edition's. */
+export function redirectRules(editions: EditionRedirects[]): string {
   const rules: [string, string, number][] = [];
-  for (const [from, { to }] of redirects) {
-    // A server never sees a heading: the page left at the address forwards it.
-    if (from.includes("#")) continue;
-    rules.push([from, to, 301]);
-    if (!/^https?:/.test(to)) rules.push([companion(from), companion(to.split("#")[0]), 301]);
+  for (const { base, redirects, answered } of editions) {
+    for (const [from, { to }] of redirects) {
+      // A server never sees a heading: the page left at the address forwards it.
+      if (from.includes("#")) continue;
+      if (EXTERNAL.test(to)) {
+        rules.push([`${base}${from}`, to, 301]);
+        continue;
+      }
+      const [target] = to.split("#");
+      if (base && !answered.has(target)) continue;
+      rules.push([`${base}${from}`, `${addressWithBase(base, target)}${to.slice(target.length)}`, 301]);
+      rules.push([`${base}${companion(from)}`, `${base}${companion(target)}`, 301]);
+    }
   }
-  if (!options.candidateOpen) {
+  if (editions.length === 1) {
     // Temporary: the next candidate brings the address back.
     rules.push(["/next", "/", 302], ["/next/*", "/:splat", 302]);
   }
@@ -32,6 +53,16 @@ export function redirectRules(redirects: Map<string, Redirect>, options: { candi
   const long = lines.find((line) => line.length > LIMITS.line);
   if (long) throw new Error(`a redirect longer than ${LIMITS.line} characters: ${long}`);
   return `${lines.join("\n")}\n`;
+}
+
+export function parseRedirectRules(text: string): { from: string; to: string; status: number }[] {
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [from, to, status] = line.split(" ");
+      return { from, to, status: Number(status) };
+    });
 }
 
 export function headerRules(options: { unindexed: boolean; editions: string[] }): string {

@@ -8,7 +8,7 @@ import test from "node:test";
 import { listedAddresses, lostAddresses } from "../content/hosting/addresses.ts";
 import { requestAll } from "../content/hosting/requests.ts";
 import { headerRules, redirectRules } from "../content/hosting/rules.ts";
-import { parseRedirects, redirectProblems } from "../content/redirects.ts";
+import { headingForwards, parseRedirects, redirectProblems, redirectsFor } from "../content/redirects.ts";
 
 const redirects = parseRedirects(`
 /old: /new
@@ -17,20 +17,45 @@ const redirects = parseRedirects(`
 /away: https://example.test/page
 `);
 
+const current = (lines: ReturnType<typeof parseRedirects>) => ({ base: "", redirects: lines, answered: new Set<string>() });
+const candidate = (lines: ReturnType<typeof parseRedirects>, ...answered: string[]) => ({
+  base: "/next",
+  redirects: lines,
+  answered: new Set(answered),
+});
+
+test("a line applying in the candidate alone is written under /next/, where it leads somewhere", () => {
+  const lines = parseRedirects("/build/logging-basics: /build/logging\n");
+  const present = new Set(["/build/logging-basics", "/build/logging"]);
+  const lacking = new Set(["/build/logging"]);
+  assert.equal(
+    redirectRules([
+      { base: "", redirects: redirectsFor(lines, present), answered: present },
+      { base: "/next", redirects: redirectsFor(lines, lacking), answered: lacking },
+    ]),
+    "/next/build/logging-basics /next/build/logging 301\n/next/build/logging-basics.md /next/build/logging.md 301\n",
+  );
+  const others = parseRedirects("/old: /\n/away: https://example.test/page\n/gone: /nowhere\n");
+  assert.equal(
+    redirectRules([current(new Map()), candidate(others, "/")]),
+    "/next/old /next 301\n/next/old.md /next/index.md 301\n/next/away https://example.test/page 301\n",
+  );
+});
+
 test("redirects: companions move with their page, a heading is left to the page", () => {
   assert.equal(
-    redirectRules(redirects, { candidateOpen: true }),
+    redirectRules([current(redirects), candidate(new Map())]),
     "/old /new 301\n/old.md /new.md 301\n/moved /new#part 301\n/moved.md /new.md 301\n/away https://example.test/page 301\n",
   );
 });
 
 test("with no candidate open, /next/ answers temporarily with the current page", () => {
-  assert.match(redirectRules(new Map(), { candidateOpen: false }), /^\/next \/ 302\n\/next\/\* \/:splat 302\n$/);
+  assert.match(redirectRules([current(new Map())]), /^\/next \/ 302\n\/next\/\* \/:splat 302\n$/);
 });
 
 test("redirects beyond Cloudflare's limits are refused", () => {
   const many = new Map(Array.from({ length: 1001 }, (_, i) => [`/a${i}`, { to: "/b", line: i }]));
-  assert.throws(() => redirectRules(many, { candidateOpen: true }), /2002 static redirects: Cloudflare takes 2000/);
+  assert.throws(() => redirectRules([current(many), candidate(new Map())]), /2002 static redirects: Cloudflare takes 2000/);
 });
 
 test("headers: companions and agent files are not indexed; unindexed covers everything", () => {
@@ -50,14 +75,36 @@ test("an address dropped without a redirect is lost; a redirected one is not", (
 });
 
 test("a redirect home moves the companion to the home's", () => {
-  assert.equal(redirectRules(parseRedirects("/old: /\n"), { candidateOpen: true }), "/old / 301\n/old.md /index.md 301\n");
+  const home = parseRedirects("/old: /\n");
+  assert.equal(redirectRules([current(home), candidate(new Map())]), "/old / 301\n/old.md /index.md 301\n");
 });
 
-test("a redirect line is refused where it is not an address, hides a page or leads nowhere", () => {
-  const problems = redirectProblems(parseRedirects("old: /kept\n/listed: /kept\n/listed#part: /kept\n/gone: /nothing\n"), [
-    { listed: new Set(["/kept", "/listed"]), answered: new Set(["/kept", "/listed"]) },
+test("a redirect line is refused where it is not an address or leads nowhere", () => {
+  const problems = redirectProblems(parseRedirects("old: /kept\n/gone: /nothing\n/round: /trip\n/trip: /round\n"), [
+    new Set(["/kept"]),
   ]);
-  assert.deepEqual(problems.map((p) => [p.line, p.message.split(" ")[0]]), [[1, "old"], [2, "/listed"], [4, "/gone"]]);
+  assert.deepEqual(problems.map((p) => [p.line, p.message.split(" ")[0]]), [[1, "old"], [2, "/gone"], [3, "/round"], [4, "/trip"]]);
+});
+
+test("a line on a page's address applies only without the page, and leads straight to a page", () => {
+  const moved = parseRedirects("/learn/basics: /build/basics\n/build/basics: /build/logging\n");
+  const applied = (...answered: string[]) =>
+    [...redirectsFor(moved, new Set(answered))].map(([from, { to }]) => `${from} ${to}`);
+  assert.deepEqual(applied("/build/basics", "/build/logging"), ["/learn/basics /build/basics"]);
+  assert.deepEqual(applied("/build/logging"), ["/learn/basics /build/logging", "/build/basics /build/logging"]);
+  assert.deepEqual(redirectProblems(moved, [new Set(["/build/logging"])]), []);
+});
+
+test("a chain is collapsed through the line naming its heading", () => {
+  const lines = parseRedirects("/x: /gone#h\n/gone: /p\n/gone#h: /q\n");
+  assert.equal(redirectsFor(lines, new Set(["/p", "/q"])).get("/x")!.to, "/q");
+});
+
+test("a heading forwards only from a page lacking it, to a page the version has", () => {
+  const lines = parseRedirects("/release#kept: /release/a\n/release#gone: /release/a#gone\n/release#later: /release/b\n");
+  assert.deepEqual(headingForwards(lines, "/release", new Set(["kept"]), new Set(["/release", "/release/a"])), [
+    ["gone", "/release/a#gone"],
+  ]);
 });
 
 test("while a candidate is open, a listed page may answer under /next/ alone", async (t) => {

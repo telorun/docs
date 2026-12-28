@@ -8,7 +8,7 @@ import { SOURCE_NAMES, SOURCE_REPOSITORIES, type SourceName } from "./sources.ts
 export interface LinkSource {
   files: Set<string>;
   directories: Set<string>;
-  /** The release the source's files are linked at on GitHub. */
+  /** The release tag or branch the source's files are linked at on GitHub. */
   tag: string;
   version: string;
 }
@@ -17,6 +17,8 @@ export interface LinkContext {
   sources: Record<SourceName, LinkSource>;
   /** `<source>:<file>` to address. */
   byPage: Map<string, string>;
+  /** `<source>:<file>` of a moved page's other path, to its address. */
+  moved: Map<string, string>;
   /** Every path the site answers at, unprefixed. */
   addresses: Set<string>;
   redirects: Map<string, Redirect>;
@@ -87,6 +89,9 @@ function toFile(
   if (address !== undefined) return { kind: "page", address, hash };
   const url = repositoryUrl(context, source, file, false);
   if (url) return { kind: "external", url: `${url}${suffix}` };
+  // The other repository may still link a page at the path it had before this version moved it.
+  const elsewhere = context.moved.get(pageKey(source, file));
+  if (elsewhere !== undefined) return { kind: "page", address: elsewhere, hash };
   return { kind: "broken", message: `${written} does not exist in ${source} ${context.sources[source].version}` };
 }
 

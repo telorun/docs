@@ -15,7 +15,7 @@ import { loadEngine, type Engine } from "./engine.ts";
 import { readKindCatalog, type KindCatalog } from "./explore/kind-catalog.ts";
 import { codeColorStyles, loadHighlighter, type CodeHighlighter } from "./highlight.ts";
 import * as home from "./home.ts";
-import { headerRules, redirectRules } from "./hosting/rules.ts";
+import { headerRules, redirectRules, type EditionRedirects } from "./hosting/rules.ts";
 import { SITE_IS_UNINDEXED } from "./hosting/settings.ts";
 import { imageSize } from "./image-size.ts";
 import { addressWithBase, decodeLinkPart, invalidLink, resolveLink, type LinkContext } from "./link-resolution.ts";
@@ -25,7 +25,7 @@ import { pageKey, parseNavigation, resolveNavigation } from "./navigation.ts";
 import { PLATFORM_LEDGER, platformPrograms } from "./platform-programs.ts";
 import { previewRelease } from "./next-release.ts";
 import { createExplorer, type Explorer } from "./page-enrichment.ts";
-import { parseRedirects, redirectProblems } from "./redirects.ts";
+import { headingForwards, parseRedirects, redirectProblems, redirectsFor } from "./redirects.ts";
 import { codeAnchors, libraryAnchors, type TableAnchors } from "./search/anchors.ts";
 import {
   codeRecord,
@@ -41,7 +41,14 @@ import { documentSections, type SearchDocument } from "./search/documents.ts";
 import { ORIGIN, ROBOTS, sitemap } from "./sitemap.ts";
 import { fetchPinnedSource } from "./source-fetch.ts";
 import { git, isCheckout, openSourceTree, type SourceTree } from "./source-tree.ts";
-import { pinnedVersion, readPins, SOURCE_REPOSITORIES, type SourceChoice, type SourceName } from "./sources.ts";
+import {
+  pinnedVersion,
+  readPins,
+  SOURCE_NAMES,
+  SOURCE_REPOSITORIES,
+  type SourceChoice,
+  type SourceName,
+} from "./sources.ts";
 
 export interface Problem {
   severity: "error" | "warning";
@@ -70,6 +77,8 @@ interface LoadedSource {
   tree: SourceTree;
   version: string;
   tag: string;
+  /** What a link to one of its files on GitHub names: the release tag, or `main` for a directory. */
+  ref: string;
 }
 
 interface Edition {
@@ -123,6 +132,7 @@ export async function buildSite(options: {
         let engine: Promise<Engine> | null = null;
         tree = await withDerivedPages(tree, {
           tag,
+          released: choice.kind === "pin",
           warn,
           engine: () =>
             (engine ??= loadEngine({
@@ -132,7 +142,7 @@ export async function buildSite(options: {
             })),
         });
       }
-      return { tree, version, tag };
+      return { tree, version, tag, ref: choice.kind === "pin" ? tag : "main" };
     };
     const sources = { telo: await load("telo"), platform: await load("platform") };
     return {
@@ -158,10 +168,11 @@ export async function buildSite(options: {
     parseNavigation(navigationText),
     editions.map((edition) => (source, file) => edition.sources[source].tree.files.has(file)),
     releases,
+    new Set(redirects.keys()),
   );
   for (const problem of navigation.problems) {
     problems.push({
-      severity: "error",
+      severity: problem.warning ? "warning" : "error",
       where: `navigation.yaml:${problem.line}`,
       message: problem.message,
       address: problem.address,
@@ -184,6 +195,7 @@ export async function buildSite(options: {
 
   const sitemapEntries: { url: string; lastmod: string }[] = [];
   const answered: Set<string>[] = [];
+  const applications: EditionRedirects[] = [];
   const unlisted: SiteBuild["unlisted"] = [];
   const search: SiteBuild["search"] = [];
   const documents: { names: ExactName[]; documents: SearchDocument[] }[] = [];
@@ -198,16 +210,28 @@ export async function buildSite(options: {
     const siteAddresses = new Set(["/", ...nav.byAddress.keys(), ...AGENT_FILES]);
     for (const address of ["/", ...nav.byAddress.keys()]) siteAddresses.add(address === "/" ? "/index.md" : `${address}.md`);
     answered.push(siteAddresses);
+    const applied = redirectsFor(redirects, siteAddresses);
+    applications.push({ base, redirects: applied, answered: siteAddresses });
+    // Pages `dev` opens without their being listed: new or changed ones of a checkout.
+    const previews =
+      mode === "dev" && !base
+        ? SOURCE_NAMES.filter((name) => choices[name].kind === "directory").flatMap((name) =>
+            changedPages(edition.sources[name].tree)
+              .filter((file) => !nav.byPage.has(pageKey(name, file)))
+              .map((file) => ({ source: name, file, address: `/preview/${name}/${file.slice(0, -3)}` })),
+          )
+        : [];
     const context: LinkContext = {
       sources: Object.fromEntries(
         Object.entries(edition.sources).map(([name, source]) => [
           name,
-          { files: source.tree.files, directories: source.tree.directories, tag: source.tag, version: source.version },
+          { files: source.tree.files, directories: source.tree.directories, tag: source.ref, version: source.version },
         ]),
       ) as LinkContext["sources"],
-      byPage: nav.byPage,
+      byPage: new Map([...nav.byPage, ...previews.map((p) => [pageKey(p.source, p.file), p.address] as const)]),
+      moved: nav.moved,
       addresses: siteAddresses,
-      redirects,
+      redirects: applied,
       base,
     };
     const href = (address: string, hash = "") =>
@@ -233,6 +257,30 @@ export async function buildSite(options: {
       explorer?.explore(body, (message) => problems.push({ severity: "warning", where, message, address: href(address) }));
     const codes: { url: string; page: string; code: string; text: string }[] = [];
 
+    /** Per page, the headings it no longer has that `redirects.yaml` sends elsewhere. */
+    const forwards = new Map<string, Map<string, string>>();
+    /** Where a heading leads once forwarded, or null when the page keeps it. */
+    const forwardedHeading = (address: string, id: string): string | null => {
+      const seen = new Set<string>();
+      let at: string | null = null;
+      for (let to = forwards.get(address)?.get(id); to !== undefined && !seen.has(to); ) {
+        seen.add((at = to));
+        const [next, hash] = to.split("#");
+        to = hash === undefined ? undefined : forwards.get(next)?.get(hash);
+      }
+      return at;
+    };
+    const forwarded = (at: string): LinkRewrite => {
+      if (/^https?:/.test(at)) return { href: at, companionHref: at };
+      const [address, id] = at.split("#");
+      const hash = id === undefined ? "" : `#${id}`;
+      return {
+        href: href(address, hash),
+        companionHref: `${companionUrl(address)}${hash}`,
+        anchor: id === undefined ? undefined : { address, id },
+      };
+    };
+
     const render = (source: SourceName, file: string, label: string, anchors?: TableAnchors): RenderedPage => {
       const tree = edition.sources[source].tree;
       const rewrite = (link: string, image: boolean): LinkRewrite => {
@@ -251,6 +299,8 @@ export async function buildSite(options: {
         }
         const page = siteAddresses.has(target.address) && !target.address.includes(".");
         const id = page && target.hash ? decodeLinkPart(target.hash.slice(1)) : null;
+        const moved = id === null ? null : forwardedHeading(target.address, id);
+        if (moved !== null) return forwarded(moved);
         const companion = page ? companionUrl(target.address) : `${ORIGIN}${base}${target.address}`;
         return {
           href: href(target.address, target.hash),
@@ -269,6 +319,8 @@ export async function buildSite(options: {
           if (!link.startsWith("#") || link.length === 1) return rewrite(link, image);
           const id = decodeLinkPart(link.slice(1));
           if (id === null) return { problem: invalidLink(link) };
+          const moved = own ? forwardedHeading(own, id) : null;
+          if (moved !== null) return forwarded(moved);
           return { anchor: own ? { address: own, id } : undefined };
         },
       });
@@ -283,19 +335,28 @@ export async function buildSite(options: {
     // Render first: titles and heading ids are needed across pages.
     const rendered = new Map<string, RenderedPage>();
     const anchorsOf = new Map<string, TableAnchors>();
-    for (const [address, entry] of nav.byAddress) {
-      if (!edition.sources[entry.source].tree.files.has(entry.file)) continue;
+    const renderListed = (address: string, found: Parameters<typeof codeAnchors>[0]) => {
+      const entry = nav.byAddress.get(address)!;
       const key = pageKey(entry.source, entry.file);
       const anchors =
-        key === DIAGNOSTICS
-          ? codeAnchors((code, text) => codes.push({ url: href(address), page: "Diagnostics", code, text }))
-          : key === LIBRARY
-            ? libraryAnchors(edition.catalog)
-            : undefined;
+        key === DIAGNOSTICS ? codeAnchors(found) : key === LIBRARY ? libraryAnchors(edition.catalog) : undefined;
       if (anchors) anchorsOf.set(address, anchors);
-      const page = render(entry.source, entry.file, entry.label, anchors);
-      rendered.set(address, page);
-      report(page, key, address);
+      rendered.set(address, render(entry.source, entry.file, entry.label, anchors));
+    };
+    for (const [address, entry] of nav.byAddress) {
+      if (!edition.sources[entry.source].tree.files.has(entry.file)) continue;
+      renderListed(address, (code, text) => codes.push({ url: href(address), page: "Diagnostics", code, text }));
+    }
+    // Which headings a page lacks is known once it is rendered; a page linking to one is rendered again.
+    for (const [address, page] of rendered) {
+      forwards.set(address, new Map(headingForwards(applied, address, page.ids, siteAddresses)));
+    }
+    for (const [address, page] of rendered) {
+      if (page.anchors.some((a) => forwards.get(a.address)?.has(a.id))) renderListed(address, () => {});
+    }
+    for (const [address, page] of rendered) {
+      const entry = nav.byAddress.get(address)!;
+      report(page, pageKey(entry.source, entry.file), address);
     }
     for (const [address, page] of rendered) {
       const entry = nav.byAddress.get(address)!;
@@ -383,13 +444,13 @@ export async function buildSite(options: {
       assistant: assistant === null ? null : { url: assistant, telo: edition.sources.telo.version },
     });
     /** Headings of a page that moved to another address. */
-    const forwardOf = (address: string): Record<string, string> | undefined => {
-      const moved = [...redirects].filter(([from]) => from.startsWith(`${address}#`));
+    const forwardOf = (address: string, headings: Set<string>): Record<string, string> | undefined => {
+      const moved = headingForwards(applied, address, headings, siteAddresses);
       if (moved.length === 0) return undefined;
       return Object.fromEntries(
-        moved.map(([from, { to }]) => {
+        moved.map(([heading, to]) => {
           const [target, hash] = to.split("#");
-          return [from.slice(address.length + 1), /^https?:/.test(to) ? to : href(target, hash ? `#${hash}` : "")];
+          return [heading, /^https?:/.test(to) ? to : href(target, hash ? `#${hash}` : "")];
         }),
       );
     };
@@ -454,7 +515,7 @@ export async function buildSite(options: {
         lede: page?.summary ?? null,
         meta: page ? (platform ?? [`Telo ${edition.sources.telo.version}`]) : [],
         body: page?.body ?? [],
-        forward: forwardOf(address),
+        forward: page ? forwardOf(address, page.ids) : undefined,
       });
       if (!page) continue;
       writeStatic(`${base}${address}.md`, page.companion);
@@ -562,47 +623,40 @@ export async function buildSite(options: {
         for (const entry of nav.byAddress.values()) {
           if (entry.source === name) watched.add(path.join(tree.directory, entry.file));
         }
-        if (base || choices[name].kind !== "directory") continue;
-        for (const file of changedPages(tree)) {
-          watched.add(path.join(tree.directory, file));
-          if (nav.byPage.has(pageKey(name, file))) continue;
-          const address = `/preview/${name}/${file.slice(0, -3)}`;
-          const page = render(name, file, file);
-          report(page, pageKey(name, file), address);
-          fillBenchmarks(page.body, history);
-          await explore(page.body, pageKey(name, file), address);
-          unlisted.push({ file, source: name, address });
-          writeView(address, {
-            view: "page",
-            head: { ...head(address, page.title, page.description, null), noindex: true },
-            chrome: {
-              ...chrome(address, null),
-              banners: [
-                { tone: "info", text: `${name}:${file} is not in navigation.yaml yet.` },
-                ...banners(address),
-              ],
-            },
-            footer: footer(name),
-            crumb: "Preview",
-            heading: page.title,
-            lede: page.summary,
-            meta: [],
-            body: page.body,
-          });
-        }
+      }
+      for (const { source: name, file, address } of previews) {
+        watched.add(path.join(edition.sources[name].tree.directory, file));
+        const page = render(name, file, file);
+        report(page, pageKey(name, file), address);
+        fillBenchmarks(page.body, history);
+        await explore(page.body, pageKey(name, file), address);
+        unlisted.push({ file, source: name, address });
+        writeView(address, {
+          view: "page",
+          head: { ...head(address, page.title, page.description, null), noindex: true },
+          chrome: {
+            ...chrome(address, null),
+            banners: [
+              { tone: "info", text: `${name}:${file} is not in navigation.yaml yet.` },
+              ...banners(address),
+            ],
+          },
+          footer: footer(name),
+          crumb: "Preview",
+          heading: page.title,
+          lede: page.summary,
+          meta: [],
+          body: page.body,
+        });
       }
     }
   }
 
-  const served = navigation.editions.map(({ byAddress }, index) => ({
-    listed: new Set(["/", ...byAddress.keys()]),
-    answered: answered[index],
-  }));
-  for (const { line, message } of redirectProblems(redirects, served)) {
+  for (const { line, message } of redirectProblems(redirects, answered)) {
     problems.push({ severity: "error", where: `redirects.yaml:${line}`, message });
   }
 
-  writeStatic("/_redirects", redirectRules(redirects, { candidateOpen: editions.length > 1 }));
+  writeStatic("/_redirects", redirectRules(applications));
   writeStatic("/_headers", headerRules({ unindexed: SITE_IS_UNINDEXED, editions: editions.map((e) => e.base) }));
   writeStatic("/sitemap.xml", sitemap(sitemapEntries));
   writeStatic("/robots.txt", ROBOTS);

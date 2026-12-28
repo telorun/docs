@@ -1,5 +1,6 @@
 # Addresses that went away, and where they lead. Pages that still link to an old address are
-# rewritten to the new one from these lines.
+# rewritten to the new one from these lines. A line whose left side is a listed page applies only
+# in a version without that page; a line naming a heading, only where the page lacks the heading.
 /learn/talking-to-a-database: /build/talking-to-a-database
 /learn/composing-behaviour: /build/composing-behaviour
 /learn/durable-execution: /build/durable-execution
@@ -13,6 +14,7 @@
 /learn/editor-telo-version: /build/editor-telo-version
 /learn/style-guide: /build/style-guide
 /learn/logging-basics: /build/logging-basics
+/build/logging-basics: /build/logging
 /learn/versioning-and-releases: /release
 /learn/workspaces: /release/workspace-file
 /extend/releasing-modules: /release/modules
@@ -25,6 +27,27 @@
 # Linked by pages, and dead on today's site.
 /guides/workspaces: /release/workspace-file
 /deploy/overview: /deploy
-# Written after telo 0.150.0. List the page in navigation.yaml, and drop this line, once a pinned
-# release holds it.
+# Written after telo 0.150.0. Once telo.current holds the page and navigation.yaml lists it, point this line at /build/untrusted-input.
 /learn/untrusted-input: https://github.com/telorun/telo/blob/main/docs/guides/untrusted-input.md
+# Headings of the Release pages that moved to a page of their own.
+/release/modules#restricting-a-published-version: /release/runtime-requirements#restricting-a-published-version
+# Added with the lines of navigation.yaml that list their target pages, once a pinned telo release
+# holds them:
+# /release#what-counts-as-one-thing-a-unit: /release/units-and-ecosystems
+# /release#describing-a-change: /release/describing-a-change
+# /release#what-decides-a-bump: /release/reading-a-plan#what-decides-a-bump
+# /release#reading-a-plan: /release/reading-a-plan
+# /release#applying-and-publishing: /release/in-ci#applying-and-publishing
+# /release#in-ci: /release/in-ci
+# /release#release-candidates: /release/candidates
+# /release/modules#one-unit-several-ecosystems: /release/units-and-ecosystems#one-unit-several-ecosystems
+# /release/modules#the-three-questions: /release/reading-a-plan#what-decides-a-bump
+# /release/modules#linking-units-without-an-adapter: /release/units-and-ecosystems#linking-units-without-an-adapter
+# /release/modules#the-ledger: /release/ledger
+# /release/modules#seeding-it: /release/ledger#seeding-it
+# /release/modules#writing-a-fragment: /release/describing-a-change
+# /release/modules#the-commands: /release/commands
+# /release/modules#tags: /release/commands#tags
+# /release/modules#when-units-publish: /release/in-ci#when-units-publish
+# /release/modules#python-projects: /release/units-and-ecosystems#python-projects
+# /release/modules#npm-packages-crates-images-and-charts: /release/units-and-ecosystems#one-unit-several-ecosystems

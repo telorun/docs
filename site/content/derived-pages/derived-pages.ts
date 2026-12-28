@@ -1,17 +1,26 @@
-// The pages telo does not commit yet. A committed one is read like any other page.
+// The pages telo does not commit yet. A committed one is read like any other page, the examples
+// index aside: in a release it runs each example from the release's tag.
 import type { Engine } from "../engine.ts";
 import type { SourceTree } from "../source-tree.ts";
 import { renderCelReference } from "./cel-reference.ts";
-import { renderExamplesIndex } from "./examples-index.ts";
+import { atReleaseTag, renderExamplesIndex } from "./examples-index.ts";
 import { renderStandardLibrary } from "./standard-library.ts";
+
+const EXAMPLES_INDEX = "examples/INDEX.md";
 
 export async function withDerivedPages(
   tree: SourceTree,
-  options: { engine(): Promise<Engine>; tag: string; warn(message: string): void },
+  options: {
+    engine(): Promise<Engine>;
+    tag: string;
+    /** Whether the tree is the release `tag` names, not a checkout. */
+    released: boolean;
+    warn(message: string): void;
+  },
 ): Promise<SourceTree> {
   const derived = [
     {
-      file: "examples/INDEX.md",
+      file: EXAMPLES_INDEX,
       inputs: /^examples\//,
       render: async () =>
         renderExamplesIndex({ tree, analyzer: (await options.engine()).analyzer, tag: options.tag, warn: options.warn }),
@@ -37,10 +46,16 @@ export async function withDerivedPages(
       options.warn(`${page.file} could not be generated: ${(error as Error).message}`);
     }
   }
+  const committedIndex = options.released && tree.files.has(EXAMPLES_INDEX);
   return {
     ...tree,
     files: new Set([...tree.files, ...rendered.keys()]),
-    read: (file) => rendered.get(file)?.text ?? tree.read(file),
+    read(file) {
+      const page = rendered.get(file);
+      if (page) return page.text;
+      const text = tree.read(file);
+      return committedIndex && file === EXAMPLES_INDEX ? atReleaseTag(text, options.tag) : text;
+    },
     lastChanged(file) {
       const page = rendered.get(file);
       if (!page) return tree.lastChanged(file);

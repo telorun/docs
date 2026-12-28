@@ -40,6 +40,8 @@ Search works as in a build. Its index is made after the pages, at start and afte
 it is ready the search panel says "Indexing…". `--port <number>` serves the preview on another
 port, with cache directories of its own, so two previews can run side by side.
 
+The preview answers the redirects a build writes for the current release.
+
 A saved page, navigation or redirect list shows in the browser without a restart. The preview never
 stops on a problem: it is a banner on the page concerned and a line in the terminal. A new or
 changed page that the navigation does not list yet opens at the address the terminal prints,
@@ -86,13 +88,30 @@ Add one line to a group of `navigation.yaml`:
 line to another group changes no address. When an address goes away, add it to `redirects.yaml`.
 
 While `telo.next` is set to a candidate of a later version than `telo.current`, the site also holds
-`/next/`, built from the candidate. An address may then be listed twice, with the old and the new
-path of a page the candidate moves.
+`/next/`, built from the candidate.
+
+### Moving a page
+
+When a release or a checkout moves a page, list its address twice, with the old path and the new:
+
+```yaml
+- { label: Overview, page: "telo:docs/guides/releases.md", address: /release }
+- { label: Overview, page: "telo:docs/release/overview.md", address: /release }
+```
+
+Each version shows the path it has, and a link to the other path leads to the same address. A
+version holding both is an error. Drop the old line once every version the site is built from
+(`sources.yaml`) has the new path; nothing reports a line that is left.
+
+A listed page that no version has fails the build, unless `redirects.yaml` takes its address, which
+leaves a warning. A new page is listed once a pinned release holds it; until then the preview opens
+it under `/preview/` on the branch that adds or changes it.
 
 ### Links in a page
 
 A relative link to a page leads to that page's address; a relative link to any other file of the
-repository leads to the file on GitHub at the pinned release. A link to the other repository is
+repository leads to the file on GitHub at the pinned release, or on `main` when the source is a
+checkout; `dev` opens a new or changed page under `/preview/`. A link to the other repository is
 written as its `https://github.com/telorun/<name>/blob/main/<path>` address and resolves the same
 way. `@<version>` after a `ghcr.io/telorun/` or `@telorun/` package is printed as the version that
 package has in the release the page comes from.
@@ -280,8 +299,10 @@ give the cluster a pull secret.
 ## Redirects
 
 `redirects.yaml` holds `old: new` lines. The build writes them to `_redirects` as 301s, each with
-its `.md` companion. A line may name a heading (`/release/modules#signing: /release/signing`): a
-server never sees a heading, so the page left at the address sends the reader on. While no release
+its `.md` companion. A line whose left side is a listed page applies only in a version without that
+page, and a line leading to such an address is written to lead straight to the end. A line may name
+a heading (`/release/modules#signing: /release/signing`): a server never sees a heading, so the page
+left at the address sends the reader on, in a version whose page lacks the heading. While no release
 candidate is open, `/next/…` answers 302 to the current page.
 
 ## Checks

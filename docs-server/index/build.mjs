@@ -147,7 +147,7 @@ db.exec(`
     part INTEGER NOT NULL, PRIMARY KEY (telo, url, anchor));
   CREATE TABLE kinds (telo TEXT NOT NULL, url TEXT NOT NULL, anchor TEXT NOT NULL, title TEXT NOT NULL,
     markdown TEXT NOT NULL, PRIMARY KEY (telo, url, anchor));
-  CREATE TABLE redirects (source TEXT PRIMARY KEY, target TEXT NOT NULL);
+  CREATE TABLE redirects (telo TEXT NOT NULL, source TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (telo, source));
 `);
 
 const insert = {
@@ -158,8 +158,10 @@ const insert = {
   section: db.prepare("INSERT INTO sections VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
   anchor: db.prepare("INSERT OR IGNORE INTO anchors VALUES (?, ?, ?, ?, ?)"),
   kind: db.prepare("INSERT INTO kinds VALUES (?, ?, ?, ?, ?)"),
-  redirect: db.prepare("INSERT INTO redirects VALUES (?, ?)"),
+  redirect: db.prepare("INSERT INTO redirects VALUES (?, ?, ?)"),
 };
+
+const redirects = Object.entries(parseYaml(readFileSync(values.redirects, "utf8")) ?? {});
 
 for (const edition of editions) {
   const { telo, prefix } = edition;
@@ -266,12 +268,34 @@ for (const edition of editions) {
     if (found) insert.anchor.run(telo, page, anchor, found.ord, found.part);
     else throw new Error(`no table row of ${page} holds ${anchor}`);
   }
+  const lines = new Map(redirects);
+  /** Whether following the lines from `target` ends at a page this version has, or on another site. */
+  const reaches = (target) => {
+    const seen = new Set();
+    for (let at = target; at !== undefined && !seen.has(at); ) {
+      const [page, anchor] = at.split("#");
+      if (/^https?:/.test(at) || documents.has(page)) return true;
+      seen.add(at);
+      const plain = lines.get(page);
+      at = (anchor && lines.get(at)) ?? (anchor && plain && !plain.includes("#") ? `${plain}#${anchor}` : plain);
+    }
+    return false;
+  };
+  // As on the site: a line on a page's address applies only where the version lacks the page, and a
+  // line naming a heading only where the page lacks the heading and following the lines from its target ends at a page the version has.
+  for (const [source, target] of redirects) {
+    const [page, anchor] = source.split("#");
+    const sections = documents.get(page);
+    const held =
+      sections !== undefined &&
+      (anchor === undefined ||
+        sections.some((section) => section.id === anchor || section.parts.some((part) => part.anchors.includes(anchor))));
+    const unreachable = anchor !== undefined && sections !== undefined && !reaches(target);
+    if (!held && !unreachable) insert.redirect.run(telo, source, target);
+  }
   db.exec("COMMIT");
   console.log(`indexed telo ${telo}: ${edition.records.length} records, ${edition.documents.length} pages, ${imports.size} modules`);
 }
 
-for (const [source, target] of Object.entries(parseYaml(readFileSync(values.redirects, "utf8")) ?? {})) {
-  insert.redirect.run(source, target);
-}
 db.close();
 renameSync(partial, database);

@@ -23,6 +23,33 @@ test("an address listed twice shows in each edition the path that edition has", 
   assert.equal(editions[0].byPage.get("telo:docs/log.md"), "/build/logging");
   assert.equal(editions[1].byPage.get("telo:docs/logging.md"), "/build/logging");
   assert.equal(editions[1].byPage.has("telo:docs/log.md"), false);
+  assert.equal(editions[1].moved.get("telo:docs/log.md"), "/build/logging");
+});
+
+test("a version holding two paths of one address is a problem", () => {
+  const { problems } = resolveNavigation(navigation, [holds("docs/build.md", "docs/log.md", "docs/logging.md")], "no release");
+  assert.deepEqual(problems, [{ line: 7, address: "/build/logging", message: "/build/logging is listed twice" }]);
+});
+
+test("a page one version lacks is not in its menu", () => {
+  const { editions, problems } = resolveNavigation(
+    navigation,
+    [holds("docs/build.md"), holds("docs/build.md", "docs/log.md")],
+    "no release",
+  );
+  assert.deepEqual(problems, []);
+  assert.deepEqual(editions[0].tabs[0].groups[0].pages.map((page) => page.address), ["/build"]);
+});
+
+test("a page no version has is a warning where a redirect takes its address", () => {
+  const { editions, problems } = resolveNavigation(navigation, [holds("docs/build.md")], "no release", new Set(["/build/logging"]));
+  const message = (page: string) =>
+    `${page} is in no release this site is built from, and redirects.yaml takes /build/logging: drop this line`;
+  assert.deepEqual(problems, [
+    { line: 6, address: "/build/logging", message: message("telo:docs/log.md"), warning: true },
+    { line: 7, address: "/build/logging", message: message("telo:docs/logging.md"), warning: true },
+  ]);
+  assert.equal(editions[0].byAddress.has("/build/logging"), false);
 });
 
 test("a page no release holds is a problem on its line, and keeps its place", () => {

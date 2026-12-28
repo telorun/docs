@@ -26,11 +26,16 @@
         - { label: Overview, page: "telo:docs/build/overview.md", address: /build }
     - label: Capabilities
       pages:
+        # Added when a pinned telo release holds these pages:
+        # - { label: HTTP APIs, page: "telo:docs/guides/http-apis.md", address: /build/http-apis }
         - { label: User interfaces, page: "telo:apps/hub/guides/build-ui.md", address: /build/user-interfaces }
         - { label: Databases, page: "telo:docs/guides/talking-to-a-database.md", address: /build/talking-to-a-database }
         - { label: Composing behaviour, page: "telo:docs/guides/composing-behaviour.md", address: /build/composing-behaviour }
         - { label: Durable execution, page: "telo:docs/guides/durable-execution.md", address: /build/durable-execution }
         - { label: Crawling websites, page: "telo:docs/guides/crawling-websites.md", address: /build/crawling-websites }
+        # Added when a pinned telo release holds these pages:
+        # (and, once telo.current holds it, point the /learn/untrusted-input line of redirects.yaml at /build/untrusted-input)
+        # - { label: Handling untrusted input, page: "telo:docs/guides/untrusted-input.md", address: /build/untrusted-input }
     - label: Configure
       pages:
         - { label: Configuration, page: "telo:docs/guides/configuration.md", address: /build/configuration }
@@ -57,13 +62,26 @@
   groups:
     - pages:
         - { label: Overview, page: "telo:docs/guides/versioning-and-releases.md", address: /release }
+        - { label: Overview, page: "telo:docs/release/overview.md", address: /release }
+        # Added when a pinned telo release holds these pages:
+        # - { label: Units and ecosystems, page: "telo:docs/release/units-and-ecosystems.md", address: /release/units-and-ecosystems }
+        # - { label: Describing a change, page: "telo:docs/release/describing-a-change.md", address: /release/describing-a-change }
+        # - { label: Reading a plan, page: "telo:docs/release/reading-a-plan.md", address: /release/reading-a-plan }
+        # - { label: Release candidates, page: "telo:docs/release/candidates.md", address: /release/candidates }
+        # - { label: In CI, page: "telo:docs/release/in-ci.md", address: /release/in-ci }
     - label: Reference
       pages:
+        # Added when a pinned telo release holds these pages:
+        # - { label: Commands, page: "telo:docs/release/commands.md", address: /release/commands }
+        # - { label: The ledger, page: "telo:docs/release/ledger.md", address: /release/ledger }
         - { label: Workspace file, page: "telo:docs/guides/workspaces.md", address: /release/workspace-file }
+        - { label: Workspace file, page: "telo:docs/release/workspace-file.md", address: /release/workspace-file }
     - label: Telo modules
       pages:
         - { label: Releasing modules, page: "telo:docs/extend/releasing-modules.md", address: /release/modules }
+        - { label: Releasing modules, page: "telo:docs/release/modules.md", address: /release/modules }
         - { label: Runtime requirements, page: "telo:docs/extend/declaring-runtime-requirements.md", address: /release/runtime-requirements }
+        - { label: Runtime requirements, page: "telo:docs/release/runtime-requirements.md", address: /release/runtime-requirements }
 - tab: Deploy
   groups:
     - pages:

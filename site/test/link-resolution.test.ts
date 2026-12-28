@@ -19,6 +19,7 @@ const context: LinkContext = {
     ["telo:sdk/README.md", "/extend/sdk"],
     ["platform:docs/studio.md", "/build/studio"],
   ]),
+  moved: new Map([["telo:docs/guides/was-b.md", "/learn/b"]]),
   addresses: new Set(["/", "/learn/b", "/extend/sdk", "/build/studio", "/build/b"]),
   redirects: parseRedirects(
     "/learn/old: /build/b\n/learn/old#part: /learn/b\n/gone: https://example.com/x\n",
@@ -46,6 +47,14 @@ test("a link to the other source on main resolves the same way", () => {
   assert.deepEqual(resolve("https://github.com/telorun/platform/blob/main/LICENSE"), {
     kind: "external",
     url: "https://github.com/telorun/platform/blob/apps/studio-server@0.3.0/LICENSE",
+  });
+});
+
+test("a link to a moved page's former path leads to its address", () => {
+  assert.deepEqual(resolve("https://github.com/telorun/telo/blob/main/docs/guides/was-b.md#x"), {
+    kind: "page",
+    address: "/learn/b",
+    hash: "#x",
   });
 });
 

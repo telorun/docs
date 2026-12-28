@@ -2,6 +2,8 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
+import { parseRedirectRules } from "./rules.ts";
+
 const AT_ONCE = 12;
 
 /** The files of the built site as the addresses they answer at. */
@@ -23,11 +25,9 @@ export async function requestAll(
   listed: Set<string>,
 ): Promise<{ count: number; failures: string[] }> {
   const failures: string[] = [];
-  const redirects = readFileSync(path.join(output, "_redirects"), "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => line.split(" "))
-    .map(([from, , status]) => [from.replace("*", "build"), Number(status)] as const);
+  const redirects = parseRedirectRules(readFileSync(path.join(output, "_redirects"), "utf8")).map(
+    ({ from, status }) => [from.replace("*", "build"), status] as const,
+  );
   const temporary = new Map(redirects);
   // A build redirects `/next` away only while no candidate is open. While one is, a listed page may
   // be in the candidate alone.
