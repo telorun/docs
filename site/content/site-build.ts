@@ -16,7 +16,6 @@ import { readKindCatalog, type KindCatalog } from "./explore/kind-catalog.ts";
 import { codeColorStyles, loadHighlighter, type CodeHighlighter } from "./highlight.ts";
 import * as home from "./home.ts";
 import { headerRules, redirectRules, type EditionRedirects } from "./hosting/rules.ts";
-import { SITE_IS_UNINDEXED } from "./hosting/settings.ts";
 import { imageSize } from "./image-size.ts";
 import { addressWithBase, decodeLinkPart, invalidLink, resolveLink, type LinkContext } from "./link-resolution.ts";
 import { renderMarkdown, type LinkRewrite, type RenderedPage } from "./markdown.ts";
@@ -657,7 +656,7 @@ export async function buildSite(options: {
   }
 
   writeStatic("/_redirects", redirectRules(applications));
-  writeStatic("/_headers", headerRules({ unindexed: SITE_IS_UNINDEXED, editions: editions.map((e) => e.base) }));
+  writeStatic("/_headers", headerRules({ editions: editions.map((e) => e.base) }));
   writeStatic("/sitemap.xml", sitemap(sitemapEntries));
   writeStatic("/robots.txt", ROBOTS);
   writeStatic("/code-colors.css", codeColorStyles());
