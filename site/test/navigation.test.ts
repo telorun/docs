@@ -58,6 +58,14 @@ test("a page no release holds is a problem on its line, and keeps its place", ()
   assert.equal(editions[0].byAddress.get("/build")?.file, "docs/build.md");
 });
 
+test("an index at a page's address is a problem, and one without its description is refused", () => {
+  const tab = (index: string) =>
+    `- tab: Build\n  index: ${index}\n  groups:\n    - pages:\n        - { label: A, page: "telo:docs/a.md", address: /build }\n`;
+  const { problems } = resolveNavigation(parseNavigation(tab("{ address: /build, description: All. }")), [holds("docs/a.md")], "no release");
+  assert.deepEqual(problems, [{ line: 2, address: "/build", message: "/build is listed twice" }]);
+  assert.throws(() => parseNavigation(tab("{ address: /build }")), /navigation\.yaml:2 .*`\{ address, description \}`/);
+});
+
 test("an entry that is no page is refused with its line", () => {
   assert.throws(
     () => parseNavigation(`- tab: A\n  groups:\n    - pages:\n        - { label: X, page: docs/x.md, address: /x }\n`),

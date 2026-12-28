@@ -3,7 +3,10 @@ import { parseNavigation } from "../navigation.ts";
 import { parseRedirects } from "../redirects.ts";
 
 export function listedAddresses(navigation: string, redirects: string): Set<string> {
-  const pages = parseNavigation(navigation).flatMap((tab) => tab.groups.flatMap((group) => group.pages));
+  const pages = parseNavigation(navigation).flatMap((tab) => [
+    ...(tab.index ? [tab.index] : []),
+    ...tab.groups.flatMap((group) => group.pages),
+  ]);
   return new Set(["/", ...pages.map((page) => page.address), ...parseRedirects(redirects).keys()]);
 }
 

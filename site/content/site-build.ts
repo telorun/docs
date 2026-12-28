@@ -11,11 +11,12 @@ import { llmsFull, llmsIndex, type AgentPage } from "./agent-files.ts";
 import { changedPages } from "./changed-pages.ts";
 import { fillBenchmarks } from "./benchmark-history.ts";
 import { withDerivedPages } from "./derived-pages/derived-pages.ts";
-import { loadEngine, type Engine } from "./engine.ts";
+import { loadTemplating } from "./engine.ts";
 import { readKindCatalog, type KindCatalog } from "./explore/kind-catalog.ts";
 import { codeColorStyles, loadHighlighter, type CodeHighlighter } from "./highlight.ts";
 import * as home from "./home.ts";
 import { headerRules, redirectRules, type EditionRedirects } from "./hosting/rules.ts";
+import { drawCards, indexMarkdown } from "./tab-index.ts";
 import { imageSize } from "./image-size.ts";
 import { addressWithBase, decodeLinkPart, invalidLink, resolveLink, type LinkContext } from "./link-resolution.ts";
 import { renderMarkdown, type LinkRewrite, type RenderedPage } from "./markdown.ts";
@@ -39,7 +40,7 @@ import {
 import { documentSections, type SearchDocument } from "./search/documents.ts";
 import { ORIGIN, ROBOTS, sitemap } from "./sitemap.ts";
 import { fetchPinnedSource } from "./source-fetch.ts";
-import { git, isCheckout, openSourceTree, type SourceTree } from "./source-tree.ts";
+import { atTeloRelease, git, isCheckout, openSourceTree, type SourceTree } from "./source-tree.ts";
 import {
   pinnedVersion,
   readPins,
@@ -123,22 +124,20 @@ export async function buildSite(options: {
       const directory =
         choice.kind === "directory" ? choice.directory : fetchPinnedSource(name, choice.version, cacheDirectory);
       let tree = openSourceTree(directory);
+      if (sourceChoices.telo.kind === "pin") tree = atTeloRelease(tree, sourceChoices.telo.version);
       const pinned = choice.kind === "pin" ? choice.version : pinnedVersion(pins, name);
       const tag = SOURCE_REPOSITORIES[name].tag(pinned);
       let version = pinned;
       if (name === "telo") {
         if (choice.kind === "directory") version = directoryVersion(tree, "kernel/nodejs/package.json");
-        let engine: Promise<Engine> | null = null;
         tree = await withDerivedPages(tree, {
-          tag,
-          released: choice.kind === "pin",
           warn,
-          engine: () =>
-            (engine ??= loadEngine({
+          templating: () =>
+            loadTemplating({
               checkout: choice.kind === "directory" ? directory : null,
               version: pinned,
               cacheDirectory,
-            })),
+            }),
         });
       }
       return { tree, version, tag, ref: choice.kind === "pin" ? tag : "main" };
@@ -206,8 +205,10 @@ export async function buildSite(options: {
     const { base } = edition;
     const url = (address: string) => `${ORIGIN}${addressWithBase(base, address)}`;
     const companionUrl = (address: string) => (address === "/" ? `${ORIGIN}${base}/index.md` : `${url(address)}.md`);
-    const siteAddresses = new Set(["/", ...nav.byAddress.keys(), ...AGENT_FILES]);
-    for (const address of ["/", ...nav.byAddress.keys()]) siteAddresses.add(address === "/" ? "/index.md" : `${address}.md`);
+    const indexed = nav.tabs.flatMap((tab) => (tab.index ? [{ tab, index: tab.index }] : []));
+    const pageAddresses = ["/", ...nav.byAddress.keys(), ...indexed.map(({ index }) => index.address)];
+    const siteAddresses = new Set([...pageAddresses, ...AGENT_FILES]);
+    for (const address of pageAddresses) siteAddresses.add(address === "/" ? "/index.md" : `${address}.md`);
     answered.push(siteAddresses);
     const applied = redirectsFor(redirects, siteAddresses);
     applications.push({ base, redirects: applied, answered: siteAddresses });
@@ -376,7 +377,26 @@ export async function buildSite(options: {
         message: `none of the ${explorer.manifests.found} manifests of telo ${edition.sources.telo.version} could be explored`,
       });
     }
-    pageCount += rendered.size;
+    const indexPages = new Map<string, RenderedPage>();
+    for (const { tab, index } of indexed) {
+      const page = renderMarkdown({
+        markdown: indexMarkdown(tab, (address) => rendered.get(address)),
+        fallbackTitle: tab.label,
+        versions: edition.versions,
+        highlight: edition.highlight,
+        rewrite: (link) => (link.startsWith("/") ? { href: href(link), companionHref: companionUrl(link) } : {}),
+      });
+      const companion = page.companion.replace("\n\n", () => `\n\n${index.description}\n\n`);
+      indexPages.set(index.address, {
+        ...page,
+        description: index.description,
+        summary: index.description,
+        body: drawCards(page.body),
+        companion,
+        sections: [{ id: null, title: null, description: index.description, text: index.description }, ...page.sections],
+      });
+    }
+    pageCount += rendered.size + indexPages.size;
     for (const [address, page] of rendered) {
       const entry = nav.byAddress.get(address)!;
       for (const anchor of page.anchors) {
@@ -398,7 +418,7 @@ export async function buildSite(options: {
     }
     const tabs = nav.tabs.map((tab, position) => ({
       label: tab.label,
-      href: href(position === 0 ? "/" : tab.groups[0].pages[0].address),
+      href: href(position === 0 ? "/" : (tab.index?.address ?? tab.groups[0].pages[0].address)),
     }));
     const sidebarOf = (label: string | null): SidebarGroup[] => {
       const position = Math.max(0, nav.tabs.findIndex((tab) => tab.label === label));
@@ -407,8 +427,9 @@ export async function buildSite(options: {
         collapsed: group.collapsed,
         pages: group.pages.map((entry) => ({ label: entry.label, href: href(entry.address) })),
       }));
-      if (position === 0) {
-        const overview = { label: "Overview", href: href("/") };
+      const first = position === 0 ? "/" : nav.tabs[position].index?.address;
+      if (first !== undefined) {
+        const overview = { label: "Overview", href: href(first) };
         if (groups[0] && groups[0].label === null) groups[0].pages.unshift(overview);
         else groups.unshift({ label: null, collapsed: false, pages: [overview] });
       }
@@ -527,6 +548,28 @@ export async function buildSite(options: {
       if (!base) sitemapEntries.push({ url: url(address), lastmod: edition.sources[entry.source].tree.lastChanged(entry.file) });
     }
 
+    for (const { tab, index } of indexed) {
+      const { address } = index;
+      const page = indexPages.get(address)!;
+      writeView(href(address), {
+        view: "page",
+        head: head(address, page.title, page.description, null),
+        chrome: chrome(address, tab.label),
+        footer: footer("telo"),
+        crumb: null,
+        heading: page.title,
+        lede: page.summary,
+        meta: [],
+        body: page.body,
+        forward: forwardOf(address, page.ids),
+      });
+      writeStatic(`${base}${address}.md`, page.companion);
+      agentPages.set(address, { title: page.title, description: page.description, url: companionUrl(address), markdown: page.companion });
+      const listed = tab.groups.flatMap((group) => group.pages).filter((entry) => rendered.has(entry.address));
+      const changed = listed.map((entry) => edition.sources[entry.source].tree.lastChanged(entry.file)).sort();
+      if (!base) sitemapEntries.push({ url: url(address), lastmod: changed.at(-1) ?? "" });
+    }
+
     // The docs home.
     const code = (source: string, lang: string | null, title: string | null): CodeBlockData => {
       const text = substituteVersions(source, edition.versions);
@@ -567,6 +610,7 @@ export async function buildSite(options: {
         ...(position === 0
           ? [{ title: "Documentation home", description: home.HOME_DESCRIPTION, url: companionUrl("/"), markdown: homeMarkdown }]
           : []),
+        ...(tab.index ? [agentPages.get(tab.index.address)!] : []),
         ...tab.groups.flatMap((group) => group.pages.flatMap((e) => agentPages.get(e.address) ?? [])),
       ],
     }));
@@ -599,6 +643,7 @@ export async function buildSite(options: {
       if (key === CLI) records.push(...commandRecords(page.title, href(address), page.sections));
       if (key === LIBRARY) records.push(...kindRecords(page.title, href(address), edition.catalog, anchorsOf.get(address)!.ids));
     }
+    for (const [address, page] of indexPages) records.push(...pageRecords(page.title, href(address), page.sections));
     records.push(...codes.map((c) => codeRecord(c.page, c.url, c.code, c.text)));
     search.push({ base, records });
     const names = exactNames(records, usualAliases(explorer?.imports ?? []));
@@ -609,7 +654,7 @@ export async function buildSite(options: {
       names,
       documents: [
         { url: href("/"), title: "Documentation home", sections: documentSections(homeMarkdown) },
-        ...[...rendered].map(([address, page]) => ({
+        ...[...rendered, ...indexPages].map(([address, page]) => ({
           url: href(address),
           title: page.title,
           sections: documentSections(page.companion),
