@@ -6,7 +6,6 @@
     - pages:
         - { label: Quickstart, page: "telo:docs/guides/getting-started.md", address: /learn/getting-started }
         - { label: Your first HTTP API, page: "telo:docs/guides/first-http-api.md", address: /learn/first-http-api }
-        - { label: Examples, page: "telo:examples/INDEX.md", address: /examples }
     - label: How Telo works
       pages:
         - { label: How Telo works, page: "telo:docs/guides/how-telo-works.md", address: /learn/how-telo-works }
@@ -20,6 +19,59 @@
         - { label: Compared to low-code platforms, page: "telo:docs/guides/vs-low-code.md", address: /learn/vs-low-code }
         - { label: Coming from somewhere else, page: "telo:docs/guides/coming-from.md", address: /learn/coming-from }
         - { label: Licensing, page: "telo:docs/guides/licensing.md", address: /learn/licensing }
+- tab: Examples
+  index: { address: /examples, description: "Runnable applications, from a first greeting to background work, AI and your own resource kinds." }
+  groups:
+    - label: Start
+      pages:
+        - { label: Hello world, page: "telo:examples/hello-world/README.md", address: /examples/hello-world }
+        - { label: Command-line program, page: "telo:examples/hello-cli/README.md", address: /examples/hello-cli }
+        - { label: Small HTTP API, page: "telo:examples/hello-api/README.md", address: /examples/hello-api }
+        - { label: Small web app, page: "telo:examples/hello-web/README.md", address: /examples/hello-web }
+        - { label: Desktop window, page: "telo:examples/hello-desktop/README.md", address: /examples/hello-desktop }
+    - label: Build an app
+      pages:
+        - { label: Todo app, page: "telo:examples/todo-app/README.md", address: /examples/todo-app }
+        - { label: URL shortener, page: "telo:examples/url-shortener/README.md", address: /examples/url-shortener }
+        - { label: Timesheet reports, page: "telo:examples/report-console/README.md", address: /examples/report-console }
+    - label: Data and streams
+      pages:
+        - { label: Money transfer, page: "telo:examples/money-transfer/README.md", address: /examples/money-transfer }
+        - { label: Import and export, page: "telo:examples/streaming-export/README.md", address: /examples/streaming-export }
+    - label: Background work
+      pages:
+        - { label: Job queue, page: "telo:examples/job-queue/README.md", address: /examples/job-queue }
+        - { label: Scheduled report, page: "telo:examples/nightly-report/README.md", address: /examples/nightly-report }
+        - { label: One worker at a time, page: "telo:examples/exclusive-worker/README.md", address: /examples/exclusive-worker }
+        - { label: Approval workflow, page: "telo:examples/approval-workflow/README.md", address: /examples/approval-workflow }
+        - { label: Web scraping, page: "telo:examples/collect-web-data/README.md", address: /examples/collect-web-data }
+    - label: Integrations
+      pages:
+        - { label: Calling an API as a user, page: "telo:examples/api-integration/README.md", address: /examples/api-integration }
+        - { label: Order webhooks, page: "telo:examples/order-webhook/README.md", address: /examples/order-webhook }
+        - { label: Support inbox over MCP, page: "telo:examples/support-inbox-mcp/README.md", address: /examples/support-inbox-mcp }
+    - label: AI
+      pages:
+        - { label: Chat assistant, page: "telo:examples/chat/README.md", address: /examples/chat }
+        - { label: Answers from documents, page: "telo:examples/semantic-search/README.md", address: /examples/semantic-search }
+        - { label: Drawing agent, page: "telo:examples/draw-shapes-agent/README.md", address: /examples/draw-shapes-agent }
+    - label: Security
+      pages:
+        - { label: Sign-in, page: "telo:examples/sign-in/README.md", address: /examples/sign-in }
+        - { label: Tokens and API keys, page: "telo:examples/api-key-microservice/README.md", address: /examples/api-key-microservice }
+    - label: Operate
+      pages:
+        - { label: Logs and traces, page: "telo:examples/observability/README.md", address: /examples/observability }
+        - { label: Queue alerts, page: "telo:examples/monitoring/README.md", address: /examples/monitoring }
+        - { label: Testing a manifest, page: "telo:examples/testing-a-manifest/README.md", address: /examples/testing-a-manifest }
+        - { label: Schema evolution, page: "telo:examples/schema-evolution/README.md", address: /examples/schema-evolution }
+    - label: Extend
+      pages:
+        - { label: Custom resource kind, page: "telo:examples/custom-kind/README.md", address: /examples/custom-kind }
+        - { label: Local modules, page: "telo:examples/local-modules/README.md", address: /examples/local-modules }
+    - label: Gallery
+      pages:
+        - { label: UI gallery, page: "telo:examples/ui-gallery/README.md", address: /examples/ui-gallery }
 - tab: Build
   groups:
     - pages:

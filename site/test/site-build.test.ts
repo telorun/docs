@@ -71,3 +71,48 @@ test("a checkout's unlisted page is linked on main by a build and under /preview
   assert.deepEqual(build.headings, []);
   assert.deepEqual((await linksOfA(root, "dev")).links, ["/preview/telo/docs/new", "/a#here"]);
 });
+
+test("a tab's index is a page of cards, in the menu, the companion and the search records", async (t) => {
+  const root = workspace(t);
+  // The first tab leads home, so the index is on the second.
+  writeFileSync(
+    path.join(root, "navigation.yaml"),
+    `- tab: Learn
+  groups:
+    - pages:
+        - { label: B, page: "telo:docs/b.md", address: /b }
+- tab: Guides
+  index: { address: /guides, description: All the guides. }
+  groups:
+    - label: Start
+      pages:
+        - { label: A, page: "telo:docs/a.md", address: /a }
+`,
+  );
+  writeFileSync(path.join(root, "telo/docs/a.md"), "# I want an A\n\nOne [link](./b.md) and `a_b`.\n");
+  const dataDirectory = path.join(root, "data-index");
+  const site = await buildSite({
+    repositoryRoot: root,
+    choices: {
+      telo: { kind: "directory", directory: path.join(root, "telo") },
+      platform: { kind: "directory", directory: path.join(root, "platform") },
+    },
+    dataDirectory,
+    mode: "build",
+    benchmarks: () => null,
+  });
+  const view = JSON.parse(readFileSync(path.join(dataDirectory, "views", viewFileName("/guides")), "utf8"));
+  assert.equal(view.heading, "Guides");
+  assert.equal(view.lede, "All the guides.");
+  assert.deepEqual(view.chrome.tabs[1], { label: "Guides", href: "/guides" });
+  assert.deepEqual(view.chrome.sidebar[0].pages, [{ label: "Overview", href: "/guides" }]);
+  const [group, cards] = view.body;
+  assert.equal(group.tag, "h2");
+  const [title, description] = cards.children[0].children;
+  assert.equal(title.props.id, "i-want-an-a");
+  assert.match(title.html, /^<a href="\/a">I want an A<\/a>/);
+  assert.equal(description.html, "One link and a_b.");
+  const companion = readFileSync(path.join(dataDirectory, "static", "guides.md"), "utf8");
+  assert.match(companion, /^# Guides\n\nAll the guides\.\n\n## Start\n\n### \[I want an A\]\(https:\/\/docs\.telo\.run\/a\.md\)/);
+  assert.ok(site.search[0].records.some((record) => record.url === "/guides" && record.title === "Guides"));
+});

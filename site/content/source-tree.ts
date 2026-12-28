@@ -73,6 +73,17 @@ function commitDates(directory: string): Map<string, string> {
   return dates;
 }
 
+const STABLE = "raw.githubusercontent.com/telorun/telo/stable/";
+
+/** The tree with telo's `stable` files, which a page tells its reader to run, named at one release. */
+export function atTeloRelease(tree: SourceTree, version: string): SourceTree {
+  const release = `raw.githubusercontent.com/telorun/telo/refs/tags/v${version}/`;
+  return {
+    ...tree,
+    read: (file) => (file.endsWith(".md") ? tree.read(file).replaceAll(STABLE, release) : tree.read(file)),
+  };
+}
+
 export function openSourceTree(directory: string): SourceTree {
   const files = new Set(listFiles(directory));
   const directories = new Set<string>([""]);

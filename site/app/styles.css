@@ -355,18 +355,21 @@ html.js .no-js-only {
   .shiki:focus-visible {
     outline-offset: -2px;
   }
+  /* One width for text, code and tables, so their right edges line up. */
+  article {
+    max-width: 860px;
+  }
+  article > .lede {
+    max-width: none;
+  }
   .prose {
     overflow-wrap: break-word;
   }
   .prose :where(p, ul, ol, blockquote, details) {
     margin-block: 0 16px;
-    max-width: 74ch;
   }
   .prose li > :where(p, ul, ol) {
     margin-block: 4px;
-  }
-  .prose details {
-    max-width: none;
   }
   .prose ul {
     list-style: disc;
@@ -393,6 +396,44 @@ html.js .no-js-only {
   .prose :where(h4, h5, h6) {
     margin: 24px 0 8px;
     font-size: 16px;
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+    gap: 14px;
+  }
+  .card {
+    position: relative;
+    padding: 16px 18px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+  }
+  .card:hover {
+    border-color: var(--primary);
+  }
+  .prose .card h3 {
+    margin: 0 0 6px;
+    font-size: 16.5px;
+  }
+  .prose .card h3 a {
+    color: inherit;
+    text-decoration: none;
+  }
+  /* The whole card opens its page. */
+  .prose .card h3 a:first-child::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  .prose .card .anchor {
+    display: none;
+  }
+  .prose .card p {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 14.5px;
+    line-height: 1.55;
   }
   .prose .anchor {
     margin-left: 8px;
@@ -501,7 +542,6 @@ html.js .no-js-only {
   }
   .term-list dd {
     margin-top: 4px;
-    max-width: 74ch;
     color: var(--muted-foreground);
   }
 }

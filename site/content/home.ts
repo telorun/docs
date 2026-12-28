@@ -37,8 +37,8 @@ export const HOME_BUILDS = [
   { title: "An API", text: "Validated requests, typed responses and an OpenAPI document", example: "url-shortener", href: "/learn/first-http-api" },
   { title: "An internal tool", text: "Tables, forms and create, edit and delete screens", example: "report-console", href: "/build/user-interfaces" },
   { title: "A workflow", text: "Steps that continue where they stopped after a crash", example: "approval-workflow", href: "/build/durable-execution" },
-  { title: "A scheduled job", text: "Work that runs on a schedule, with a page to watch it", example: "nightly-report", href: "/examples" },
-  { title: "An AI assistant", text: "A chat with tools, over any model provider", example: "chat", href: "/examples" },
+  { title: "A scheduled job", text: "Work that runs on a schedule, with a page to watch it", example: "nightly-report", href: "/examples/nightly-report" },
+  { title: "An AI assistant", text: "A chat with tools, over any model provider", example: "chat", href: "/examples/chat" },
 ];
 
 export const HOME_BEYOND = [

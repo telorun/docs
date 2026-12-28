@@ -11,8 +11,16 @@ export interface PageEntry {
   line: number;
 }
 
+/** The page a tab writes itself: its label, `description`, and a card for each of its pages. */
+export interface TabIndex {
+  address: string;
+  description: string;
+  line: number;
+}
+
 export interface NavigationTab {
   label: string;
+  index: TabIndex | null;
   groups: { label: string | null; collapsed: boolean; pages: PageEntry[] }[];
 }
 
@@ -35,8 +43,20 @@ export function parseNavigation(text: string): NavigationTab[] {
     if (!isMap(tab) || typeof tab.get("tab") !== "string") return fail(tab, "a tab is `tab:` with `groups:`");
     const groups = tab.get("groups", true);
     if (!isSeq(groups)) return fail(tab, "a tab needs a `groups:` list");
+    const index = tab.get("index", true);
+    let tabIndex: TabIndex | null = null;
+    if (index !== undefined) {
+      const address = isMap(index) ? index.get("address") : undefined;
+      const description = isMap(index) ? index.get("description") : undefined;
+      if (typeof address !== "string" || typeof description !== "string") {
+        return fail(index, "an index is `{ address, description }`");
+      }
+      if (!ADDRESS.test(address)) return fail(index, `"${address}" is not an address`);
+      tabIndex = { address, description, line: lineOf(index) };
+    }
     return {
       label: String(tab.get("tab")),
+      index: tabIndex,
       groups: groups.items.map((group) => {
         if (!isMap(group)) return fail(group, "a group is `pages:` with an optional `label:` and `collapsed:`");
         const pages = group.get("pages", true);
@@ -103,6 +123,14 @@ export function resolveNavigation(
   for (const entry of entries) {
     listedAt.set(entry.address, [...(listedAt.get(entry.address) ?? []), entry]);
   }
+  const indexes = new Set<string>();
+  for (const { index } of navigation) {
+    if (!index) continue;
+    if (listedAt.has(index.address) || indexes.has(index.address)) {
+      problems.push({ line: index.line, address: index.address, message: `${index.address} is listed twice` });
+    }
+    indexes.add(index.address);
+  }
   const addressOfPage = new Map<string, string>();
   for (const entry of entries) {
     const key = pageKey(entry.source, entry.file);
@@ -140,6 +168,7 @@ export function resolveNavigation(
     }
     const tabs = navigation.map((tab) => ({
       label: tab.label,
+      index: tab.index,
       groups: tab.groups
         .map((group) => ({ ...group, pages: group.pages.filter((entry) => byAddress.get(entry.address) === entry) }))
         .filter((group) => group.pages.length > 0),

@@ -69,7 +69,7 @@ Pinned releases are cloned into `.cache/`, which can be deleted at any time.
 | File | What it says |
 | --- | --- |
 | `sources.yaml` | The released versions the documentation is built from: `telo.current`, `telo.next` for an open release candidate, and `platform.studio-server`. |
-| `navigation.yaml` | The only list of pages: the tabs, their groups, and each page as `{ label, page, address }`. |
+| `navigation.yaml` | The only list of pages: the tabs, their groups, and each page as `{ label, page, address }`. A tab may have an `index:`. |
 | `redirects.yaml` | Addresses that went away, one `old: new` line each. |
 | `site/` | The site: React Router, prerendered to static files. |
 | `docs-server/` | The Telo application behind Ask and the MCP server, with its index builder, image, chart, tests and fixed questions. |
@@ -86,6 +86,18 @@ Add one line to a group of `navigation.yaml`:
 
 `page` is `<source>:<path in that repository>`. The address is exactly what is written; moving the
 line to another group changes no address. When an address goes away, add it to `redirects.yaml`.
+
+### An index page for a tab
+
+A tab with an `index:` gets a page the site writes: a card for each page of the tab, under its group,
+with the title and first sentences of that page. It is titled with the tab's label, and is where the
+tab leads:
+
+```yaml
+- tab: Examples
+  index: { address: /examples, description: "Runnable applications, from a first greeting to AI." }
+  groups:
+```
 
 While `telo.next` is set to a candidate of a later version than `telo.current`, the site also holds
 `/next/`, built from the candidate.
@@ -115,6 +127,10 @@ checkout; `dev` opens a new or changed page under `/preview/`. A link to the oth
 written as its `https://github.com/telorun/<name>/blob/main/<path>` address and resolves the same
 way. `@<version>` after a `ghcr.io/telorun/` or `@telorun/` package is printed as the version that
 package has in the release the page comes from.
+
+A command that runs a file of telo names the `stable` branch, as in
+`https://raw.githubusercontent.com/telorun/telo/stable/examples/hello-world/telo.yaml`, which works
+wherever the page is read. The site prints it at the tag of the page's telo release.
 
 ## What a page gets by itself
 
