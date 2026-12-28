@@ -65,16 +65,14 @@ export function parseRedirectRules(text: string): { from: string; to: string; st
     });
 }
 
-export function headerRules(options: { unindexed: boolean; editions: string[] }): string {
-  const rules: [string, string][] = options.unindexed
-    ? [["/*", "X-Robots-Tag: noindex"]]
-    : [
-        ["/*.md", "X-Robots-Tag: noindex"],
-        ...options.editions.flatMap((base): [string, string][] => [
-          [`${base}/llms.txt`, "X-Robots-Tag: noindex"],
-          [`${base}/llms-full.txt`, "X-Robots-Tag: noindex"],
-        ]),
-      ];
+export function headerRules(options: { editions: string[] }): string {
+  const rules: [string, string][] = [
+    ["/*.md", "X-Robots-Tag: noindex"],
+    ...options.editions.flatMap((base): [string, string][] => [
+      [`${base}/llms.txt`, "X-Robots-Tag: noindex"],
+      [`${base}/llms-full.txt`, "X-Robots-Tag: noindex"],
+    ]),
+  ];
   if (rules.length > LIMITS.headerRules) {
     throw new Error(`${rules.length} header rules: Cloudflare takes ${LIMITS.headerRules}`);
   }

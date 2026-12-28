@@ -516,7 +516,7 @@ steps:
             maxToolResultBytes: 60000
             model:
               kind: Anthropic.MessagesModelStream
-              model: claude-sonnet-5-6
+              model: claude-haiku-5-5
               maxTokens: 8000
               request:
                 kind: HttpClient.Request

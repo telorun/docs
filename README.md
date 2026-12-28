@@ -343,12 +343,10 @@ Ask is hidden until the repository variable `ASK_URL` is set, which the deploy's
 `ask.telo.run` answers, set it to `https://ask.telo.run` in the repository's settings and re-run the
 latest CI run on `main`.
 
-### Until the switch: not indexed
+### Indexing
 
-The site is served with `X-Robots-Tag: noindex` on every response, so that no search engine lists it
-while `telo.run` still serves the documentation. **At the switch, set `SITE_IS_UNINDEXED` to `false`
-in `site/content/hosting/settings.ts`.** `/next/` pages, the `.md` companions and the agent files
-stay unindexed after it.
+Search engines index the site. `/next/` pages, the `.md` companions and the agent files are served
+unindexed.
 
 ## Renovate
 

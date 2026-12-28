@@ -58,12 +58,11 @@ test("redirects beyond Cloudflare's limits are refused", () => {
   assert.throws(() => redirectRules([current(many), candidate(new Map())]), /2002 static redirects: Cloudflare takes 2000/);
 });
 
-test("headers: companions and agent files are not indexed; unindexed covers everything", () => {
+test("headers: companions and agent files are not indexed", () => {
   assert.equal(
-    headerRules({ unindexed: false, editions: [""] }),
+    headerRules({ editions: [""] }),
     "/*.md\n  X-Robots-Tag: noindex\n/llms.txt\n  X-Robots-Tag: noindex\n/llms-full.txt\n  X-Robots-Tag: noindex\n",
   );
-  assert.equal(headerRules({ unindexed: true, editions: ["", "/next"] }), "/*\n  X-Robots-Tag: noindex\n");
 });
 
 test("an address dropped without a redirect is lost; a redirected one is not", () => {
