@@ -1,0 +1,3 @@
+{{- if or (hasKey .Values "replicas") (hasKey .Values "replicaCount") }}
+{{- fail "docs-server runs as ONE instance and takes no replica count: it counts the day's questions in memory" }}
+{{- end }}

@@ -1,0 +1,304 @@
+kind: Telo.Application
+metadata:
+  name: McpToolsTest
+  version: 1.0.0
+  description: >-
+    The MCP server at the root: its two tools, what each returns, and that both answer with the model
+    unreachable and to a browser on any origin.
+imports:
+  App: oci://ghcr.io/telorun/app@0.12.0#sha256-Vg8TwO8NGY42wwSD-B5QnftY_9s37gUmQft5jb7bNTs
+  Assert: oci://ghcr.io/telorun/assert@0.26.1#sha256-Poxm6ATRL3N5fQ3MWcYxJYRpwdvnTL8RyiYcX-QGOOo
+  HttpClient: oci://ghcr.io/telorun/http-client@0.29.0#sha256-sb2TXGAbciSvNlwjBPPacuj6FQcK8EgKdiu56n7agjA
+targets: [!ref test]
+variables:
+  telo: { env: DOCS_TEST_TELO, type: string }
+  dataDir:
+    env: DOCS_TEST_DATA
+    type: string
+    x-telo-type: { name: Telo.HostPath, entry: directory }
+    default: .test/data
+---
+kind: HttpClient.Request
+metadata: { name: mcpRequest }
+method: POST
+headers: { accept: "application/json, text/event-stream", origin: "https://elsewhere.example" }
+---
+# One tool call, answered as its result.
+kind: Telo.Sequence
+metadata: { name: call }
+inputType:
+  kind: Telo.JsonSchema
+  schema:
+    type: object
+    additionalProperties: false
+    required: [url, name, arguments]
+    properties: { url: { type: string }, name: { type: string }, arguments: { type: object, additionalProperties: true } }
+outputType:
+  kind: Telo.JsonSchema
+  schema:
+    type: object
+    required: [text, isError]
+    properties: { text: { type: string }, isError: { type: boolean } }
+steps:
+  - name: request
+    invoke: !ref mcpRequest
+    inputs:
+      url: !cel "inputs.url"
+      responseType: text
+      body: { jsonrpc: "2.0", id: 1, method: tools/call, params: { name: !cel "inputs.name", arguments: !cel "inputs.arguments" } }
+  - name: result
+    value: !cel "parseJson(trimPrefix(split(steps.request.result.body, '\\n')[1], 'data: ')).result"
+outputs:
+  text: !cel "string(steps.result.result.content[0].text)"
+  isError: !cel "has(steps.result.result.isError) && steps.result.result.isError"
+---
+kind: Telo.Sequence
+metadata: { name: test }
+with:
+  - kind: App.Instance
+    metadata: { name: app }
+    source: ../telo.yaml
+    ports: { http: 0 }
+    variables: { dataDir: !cel "variables.dataDir", modelEndpoint: "http://127.0.0.1:1/v1" }
+    secrets: { anthropicApiKey: unused }
+targets: [!ref app]
+steps:
+  - name: initialize
+    invoke: !ref mcpRequest
+    inputs:
+      url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
+      responseType: text
+      body:
+        jsonrpc: "2.0"
+        id: 1
+        method: initialize
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: test, version: "1" } }
+  - name: list
+    invoke: !ref mcpRequest
+    inputs:
+      url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
+      responseType: text
+      body: { jsonrpc: "2.0", id: 2, method: tools/list }
+  - name: surface
+    value:
+      instructions: !cel "string(parseJson(trimPrefix(split(steps.initialize.result.body, '\\n')[1], 'data: ')).result.instructions)"
+      tools: !cel "parseJson(trimPrefix(split(steps.list.result.body, '\\n')[1], 'data: ')).result.tools"
+  - name: verifySurface
+    invoke: { kind: Assert.Equals }
+    inputs:
+      actual:
+        tools: !cel "steps.surface.result.tools.map(t, t.name)"
+        opening: !cel "steps.surface.result.instructions.startsWith('Before writing the first file, call `get_documentation` for every page its description names for the work. New to Telo: start with `/learn/first-http-api`.')"
+        short: !cel "size(steps.surface.result.instructions) <= 4096 && steps.surface.result.tools.all(t, size(t.description) <= 4096)"
+        foreign: !cel "(steps.surface.result.instructions + json(steps.surface.result.tools)).matches('telo[.]sh|hub[.]telo|search_resources|get_kinds')"
+      expected: { tools: [search_documentation, get_documentation], opening: true, short: true, foreign: false }
+
+  - name: code
+    invoke: !ref mcpRequest
+    inputs:
+      url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
+      responseType: text
+      body: { jsonrpc: "2.0", id: 3, method: tools/call, params: { name: search_documentation, arguments: { query: CEL_UNKNOWN_FIELD } } }
+  - name: kind
+    invoke: !ref mcpRequest
+    inputs:
+      url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
+      responseType: text
+      body: { jsonrpc: "2.0", id: 4, method: tools/call, params: { name: search_documentation, arguments: { query: Console.WriteLine, telo: 0.0.1 } } }
+  - name: found
+    value:
+      code: !cel "parseJson(parseJson(trimPrefix(split(steps.code.result.body, '\\n')[1], 'data: ')).result.content[0].text)"
+      kind: !cel "parseJson(parseJson(trimPrefix(split(steps.kind.result.body, '\\n')[1], 'data: ')).result.content[0].text)"
+  - name: verifySearch
+    invoke: { kind: Assert.Equals }
+    inputs:
+      actual:
+        telo: !cel "steps.found.result.code.telo.matches('^[0-9]+[.]')"
+        note: !cel "has(steps.found.result.code.note)"
+        first: !cel "steps.found.result.code.pages[0].sections[0]"
+        pages: !cel "size(steps.found.result.code.pages) <= 5 && steps.found.result.code.pages.all(p, size(p.sections) <= 3)"
+        kindFirst: !cel "steps.found.result.kind.pages[0].sections[0].url"
+        pinned: !cel "steps.found.result.kind.kinds[0]['import'].matches('^oci://ghcr.io/telorun/console@0[.]21[.]0#sha256-[A-Za-z0-9_-]{43}$')"
+        unheld: !cel "steps.found.result.kind.note"
+      expected:
+        telo: true
+        note: false
+        first:
+          title: CEL_UNKNOWN_FIELD
+          url: https://docs.telo.run/reference/diagnostics#CEL_UNKNOWN_FIELD
+          excerpt: CEL_UNKNOWN_FIELD in the CEL section.
+        pages: true
+        kindFirst: https://docs.telo.run/reference/standard-library#Console.WriteLine
+        pinned: true
+        unheld: !interpolate "telo 0.0.1 is not held here; answered from ${{ steps.found.result.code.telo }}."
+  - name: page
+    invoke: !ref mcpRequest
+    inputs:
+      url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
+      responseType: text
+      body: { jsonrpc: "2.0", id: 10, method: tools/call, params: { name: get_documentation, arguments: { url: "/build/testing" } } }
+  - name: section
+    invoke: !ref mcpRequest
+    inputs:
+      url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
+      responseType: text
+      body: { jsonrpc: "2.0", id: 11, method: tools/call, params: { name: get_documentation, arguments: { url: "https://docs.telo.run/learn/getting-started#your-first-manifest" } } }
+  - name: kindPage
+    invoke: !ref mcpRequest
+    inputs:
+      url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
+      responseType: text
+      body: { jsonrpc: "2.0", id: 12, method: tools/call, params: { name: get_documentation, arguments: { url: "/reference/standard-library#Console.WriteLine" } } }
+  - name: moduleRow
+    invoke: !ref mcpRequest
+    inputs:
+      url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
+      responseType: text
+      body: { jsonrpc: "2.0", id: 17, method: tools/call, params: { name: get_documentation, arguments: { url: "/reference/standard-library#module-console" } } }
+  - name: moved
+    invoke: !ref mcpRequest
+    inputs:
+      url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
+      responseType: text
+      body: { jsonrpc: "2.0", id: 13, method: tools/call, params: { name: get_documentation, arguments: { url: "/learn/old-logging" } } }
+  - name: movedOut
+    invoke: !ref mcpRequest
+    inputs:
+      url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
+      responseType: text
+      body: { jsonrpc: "2.0", id: 14, method: tools/call, params: { name: get_documentation, arguments: { url: "/learn/moved-out" } } }
+  - name: large
+    invoke: !ref mcpRequest
+    inputs:
+      url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
+      responseType: text
+      body: { jsonrpc: "2.0", id: 15, method: tools/call, params: { name: get_documentation, arguments: { url: "/reference/large" } } }
+  - name: unknown
+    invoke: !ref mcpRequest
+    inputs:
+      url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
+      responseType: text
+      body: { jsonrpc: "2.0", id: 16, method: tools/call, params: { name: get_documentation, arguments: { url: "/build/screens" } } }
+  - name: read
+    value:
+      page: !cel "parseJson(trimPrefix(split(steps.page.result.body, '\\n')[1], 'data: ')).result"
+      section: !cel "string(parseJson(trimPrefix(split(steps.section.result.body, '\\n')[1], 'data: ')).result.content[0].text)"
+      kindPage: !cel "string(parseJson(trimPrefix(split(steps.kindPage.result.body, '\\n')[1], 'data: ')).result.content[0].text)"
+      moduleRow: !cel "string(parseJson(trimPrefix(split(steps.moduleRow.result.body, '\\n')[1], 'data: ')).result.content[0].text)"
+      moved: !cel "string(parseJson(trimPrefix(split(steps.moved.result.body, '\\n')[1], 'data: ')).result.content[0].text)"
+      movedOut: !cel "parseJson(trimPrefix(split(steps.movedOut.result.body, '\\n')[1], 'data: ')).result"
+      large: !cel "string(parseJson(trimPrefix(split(steps.large.result.body, '\\n')[1], 'data: ')).result.content[0].text)"
+      unknown: !cel "parseJson(trimPrefix(split(steps.unknown.result.body, '\\n')[1], 'data: ')).result"
+  - name: verifyRead
+    invoke: { kind: Assert.Equals }
+    inputs:
+      actual:
+        page: !cel "steps.read.result.page.content[0].text.matches('^Documentation of telo [0-9.]+[.] https://docs.telo.run/build/testing\\n# Testing')"
+        pageIsError: !cel "has(steps.read.result.page.isError) && steps.read.result.page.isError"
+        section: !cel "steps.read.result.section.contains('## Your first manifest') && steps.read.result.section.contains('### Run it') && !steps.read.result.section.contains('Next steps') && !steps.read.result.section.contains('Install the telo command')"
+        kind: !cel "steps.read.result.kindPage.contains('encoding') && steps.read.result.kindPage.matches('imports: [{] Console: oci://ghcr.io/telorun/console@0[.]21[.]0#sha256-[A-Za-z0-9_-]{43} [}]')"
+        moduleRow: !cel "steps.read.result.moduleRow.contains('| console |') && !steps.read.result.moduleRow.contains('console-extra')"
+        redirected: !cel "steps.read.result.moved.contains('https://docs.telo.run/build/logging\\n') && steps.read.result.moved.contains('# Logging')"
+        movedOut: !cel "steps.read.result.movedOut.content[0].text"
+        cut: !cel "steps.read.result.large.contains('## Alpha') && !steps.read.result.large.contains('A long line about gamma') && steps.read.result.large.matches('Not included:\\nhttps://docs.telo.run/reference/large#gamma  Gamma [(][0-9]+ KB[)]')"
+        under32KiB: !cel "size(steps.read.result.large) < 34000"
+        unknown: !cel "steps.read.result.unknown"
+      expected:
+        page: true
+        pageIsError: false
+        section: true
+        kind: true
+        moduleRow: true
+        redirected: true
+        movedOut: /learn/moved-out moved to https://github.com/telorun/telo/blob/main/docs/guides/untrusted-input.md, outside the documentation.
+        cut: true
+        under32KiB: true
+        unknown:
+          content: [{ type: text, text: "Nothing in the documentation at /build/screens. Find it with search_documentation." }]
+          isError: true
+
+  # A section over the limit is read to its end by following what each reply does not include.
+  - name: first
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: get_documentation, arguments: { url: "/reference/huge#everything" } }
+  - name: second
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: get_documentation, arguments: { url: "/reference/huge#everything", part: 2 } }
+  - name: third
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: get_documentation, arguments: { url: "/reference/huge#second-deep-heading" } }
+  - name: fourth
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: get_documentation, arguments: { url: "/reference/huge#second-deep-heading", part: 2 } }
+  - name: fifth
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: get_documentation, arguments: { url: "/reference/huge#second-deep-heading", part: 3 } }
+  - name: beyond
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: get_documentation, arguments: { url: "/reference/huge#everything", part: 9 } }
+  - name: deep
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: search_documentation, arguments: { query: zanzibar } }
+  - name: command
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: search_documentation, arguments: { query: telo run } }
+  - name: hollow
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: search_documentation, arguments: { query: hollow } }
+  - name: secondCode
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: get_documentation, arguments: { url: "/reference/diagnostics#CEL_SECOND_OF_TWO" } }
+  - name: candidatePage
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: get_documentation, arguments: { url: "https://docs.telo.run/next/build/candidate" } }
+  - name: candidateMoved
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: get_documentation, arguments: { url: "/next/learn/old-logging" } }
+  - name: candidateKind
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: search_documentation, arguments: { query: Console.Beep, telo: 0.999.0-rc.1 } }
+  - name: currentKind
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: search_documentation, arguments: { query: Console.Beep, telo: !cel "variables.telo" } }
+  - name: huge
+    value:
+      second: !cel "steps.second.result.text"
+      hits: !cel "parseJson(steps.deep.result.text).pages[0].sections"
+      command: !cel "flatten(parseJson(steps.command.result.text).pages.map(p, p.sections)).filter(x, x.url.endsWith('#telo-run-path'))"
+      hollow: !cel "parseJson(steps.hollow.result.text).pages[0].sections[0].excerpt"
+  - name: verifyParts
+    invoke: { kind: Assert.Equals }
+    inputs:
+      actual:
+        first: !cel "steps.first.result.text.split('Not included:\\n')[1].split('\\n').map(l, regexReplace(l, '  .*', ''))"
+        reached: !cel "[steps.second, steps.third, steps.fourth, steps.fifth].map(x, x.result.isError)"
+        end: !cel "steps.fifth.result.text.contains('The zanzibar marker ends the section.') && !steps.fifth.result.text.contains('Not included')"
+        cited: !cel "steps.fourth.result.text.split('\\n')[0]"
+        beyond: !cel "[string(steps.beyond.result.isError), steps.beyond.result.text]"
+        hit: !cel "[steps.huge.result.hits[0].url, string(steps.huge.result.hits[0].part)]"
+      expected:
+        first: [https://docs.telo.run/reference/huge#second-deep-heading, "url: https://docs.telo.run/reference/huge#everything, part: 3", "url: https://docs.telo.run/reference/huge#everything, part: 4"]
+        reached: [false, false, false, false]
+        end: true
+        cited: !interpolate "Documentation of telo ${{ variables.telo }}. https://docs.telo.run/reference/huge#second-deep-heading (part 2)"
+        beyond: ["true", "https://docs.telo.run/reference/huge#everything has 4 parts; there is no part 9."]
+        hit: ["https://docs.telo.run/reference/huge#everything", "4"]
+  - name: verifyEntries
+    invoke: { kind: Assert.Equals }
+    inputs:
+      actual:
+        command: !cel "size(steps.huge.result.command)"
+        hollow: !cel "steps.huge.result.hollow.contains('hollow heading')"
+        secondCode: !cel "steps.secondCode.result.text.contains('Two codes of one row.')"
+        page: !cel "steps.candidatePage.result.text.contains('Documentation of telo 0.999.0-rc.1. https://docs.telo.run/next/build/candidate\\n')"
+        moved: !cel "steps.candidateMoved.result.text.contains('https://docs.telo.run/next/build/logging\\n')"
+        kind: !cel "parseJson(steps.candidateKind.result.text).kinds[0].url"
+        current: !cel "parseJson(steps.currentKind.result.text).kinds.map(k, k.title).filter(t, t == 'Console.Beep')"
+      expected:
+        command: 1
+        hollow: true
+        secondCode: true
+        page: true
+        moved: true
+        kind: https://docs.telo.run/next/reference/standard-library#Console.Beep
+        current: []

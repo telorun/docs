@@ -1,0 +1,10 @@
+# The image is built from docs-server/ and the site build's records, nothing else.
+*
+!redirects.yaml
+!docs-server
+!.cache/site-data/records
+docs-server/data
+docs-server/.test
+docs-server/node_modules
+docs-server/.telo
+docs-server/tests/.telo

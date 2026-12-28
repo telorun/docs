@@ -1,0 +1,30 @@
+# Addresses that went away, and where they lead. Pages that still link to an old address are
+# rewritten to the new one from these lines.
+/learn/talking-to-a-database: /build/talking-to-a-database
+/learn/composing-behaviour: /build/composing-behaviour
+/learn/durable-execution: /build/durable-execution
+/learn/crawling-websites: /build/crawling-websites
+/learn/build-ui: /build/user-interfaces
+/learn/configuration: /build/configuration
+/learn/choosing-by-configuration: /build/choosing-by-configuration
+/learn/declaring-a-need: /build/declaring-a-need
+/learn/providing-needs: /build/providing-needs
+/learn/embedding-files: /build/embedding-files
+/learn/editor-telo-version: /build/editor-telo-version
+/learn/style-guide: /build/style-guide
+/learn/logging-basics: /build/logging-basics
+/learn/versioning-and-releases: /release
+/learn/workspaces: /release/workspace-file
+/extend/releasing-modules: /release/modules
+/extend/declaring-runtime-requirements: /release/runtime-requirements
+/learn/sharing-a-local-run: /deploy/sharing-a-local-run
+/learn/packaging-an-app: /deploy/packaging-an-app
+/learn/distributing-an-application: /deploy/distributing-an-application
+/learn/telo-cli: /reference/cli
+/build/authoring-primer: /reference/authoring-primer
+# Linked by pages, and dead on today's site.
+/guides/workspaces: /release/workspace-file
+/deploy/overview: /deploy
+# Written after telo 0.150.0. List the page in navigation.yaml, and drop this line, once a pinned
+# release holds it.
+/learn/untrusted-input: https://github.com/telorun/telo/blob/main/docs/guides/untrusted-input.md

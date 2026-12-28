@@ -1,0 +1,266 @@
+name: CI
+
+# Every pull request and every push to main builds the site, checks its addresses and tests
+# docs-server. Main then pushes the docs-server image built from that build's records, deploys the
+# site and publishes the chart, in that order: the assistant is never ahead of the site.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The address check compares with the merge base, and the sitemap dates pages by history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build
+        run: pnpm run build
+        env:
+          # Where the Ask panel sends questions. The repository variable is unset until docs-server
+          # serves, and an empty value hides Ask.
+          ASK_URL: ${{ vars.ASK_URL }}
+
+      - name: Check addresses
+        run: pnpm run check:addresses
+
+      - name: Keep the build for the deploy
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: site
+          path: site/build/client
+          if-no-files-found: error
+          include-hidden-files: true
+
+      - name: Keep the search records for the image
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: records
+          path: .cache/site-data/records
+          if-no-files-found: error
+          include-hidden-files: true
+
+  server:
+    name: Test docs-server
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test
+        run: pnpm --filter ./docs-server run test
+
+  # A Dockerfile or index build that does not work is seen before the merge: a pull request that
+  # changes what goes into the image builds it, and pushes nothing.
+  image-check:
+    name: Build the docs-server image
+    needs: [build]
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: See whether the image changes
+        id: changed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --quiet "$BASE...HEAD" -- docs-server site/content navigation.yaml redirects.yaml sources.yaml .dockerignore; then
+            echo "image=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download this run's search records
+        if: steps.changed.outputs.image == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: records
+          path: .cache/site-data/records
+
+      - name: Build
+        if: steps.changed.outputs.image == 'true'
+        run: docker build -f docs-server/Dockerfile .
+
+  image:
+    name: Push the docs-server image
+    needs: [build, server]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # pushes the image to GHCR
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Download this run's search records
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: records
+          path: .cache/site-data/records
+
+      # One version for the image and the chart; the run number only rises.
+      - name: Number the release
+        id: version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          echo "version=0.1.$RUN_NUMBER" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          image="ghcr.io/telorun/docs-server:$VERSION"
+          docker build -f docs-server/Dockerfile -t "$image" .
+          docker push "$image"
+
+  # The one step of main's release of the documentation. What must be published before the site goes
+  # before this job, and what must follow the site goes after it.
+  deploy:
+    name: Deploy the site
+    needs: [build, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # The environment admits main alone and holds the two Cloudflare secrets.
+    outputs:
+      deployed: ${{ steps.head.outputs.current }}
+    environment:
+      name: production
+      url: https://docs.telo.run
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download this run's build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: site
+          path: site/build/client
+
+      # An older run can reach this point after a newer one deployed.
+      - name: Leave a newer deploy in place
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main is at $head, newer than $GITHUB_SHA: not deploying"
+          fi
+
+      - name: Deploy to Cloudflare
+        if: steps.head.outputs.current == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: pnpm --filter ./site exec wrangler deploy --config ../wrangler.jsonc
+
+  # After the site, so the cluster installs a new assistant only once the pages it links are served.
+  chart:
+    name: Publish the docs-server chart
+    needs: [image, deploy]
+    if: needs.deploy.outputs.deployed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # pushes the chart to GHCR
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Package and push
+        env:
+          VERSION: ${{ needs.image.outputs.version }}
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+          helm package docs-server/chart --version "$VERSION" --app-version "$VERSION" --destination dist
+          helm push "dist/docs-server-$VERSION.tgz" oci://ghcr.io/telorun/charts

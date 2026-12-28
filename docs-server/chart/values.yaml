@@ -1,0 +1,48 @@
+# The documentation's assistant and MCP server. One instance: it counts the day's questions in
+# memory, so there is no replica count. A rollout starts the new pod before stopping the old one.
+# One server answers both hosts, `POST /answers` and MCP at `/`, with no host matching.
+
+image:
+  repository: ghcr.io/telorun/docs-server
+  # EMPTY: the chart's own appVersion, the image built with it.
+  tag: ""
+  # Deploy by digest (`sha256:…`) instead of by tag. When set, `tag` is ignored.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+model:
+  apiKey:
+    existingSecret:
+      # Required: the Secret holding the Anthropic API key.
+      name: ""
+      key: ANTHROPIC_API_KEY
+
+# Required: how many proxies stand in front of the server (0 when none does). The day's questions
+# are counted by the address the last of them reports, so a wrong number makes all readers share one
+# count, or lets a forged header start a new one.
+trustedProxyHops: null
+
+# Memory, in MiB, from what was measured: the server takes about 430, and one manifest check runs at
+# a time, with its heap capped at 768 MB, so about 1024 with what Node holds beside it. 430 + 1024 =
+# 1454, under the limit of 1792. The request is the server with a typical check (300 to 500).
+resources:
+  requests:
+    cpu: 500m
+    memory: 768Mi
+  limits:
+    memory: 1792Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+
+# Gateway API route for both hosts.
+httpRoute:
+  enabled: false
+  # Required when enabled.
+  hostnames: []
+  # Required when enabled: the Gateway listener(s) this route attaches to.
+  parentRefs: []
+

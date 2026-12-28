@@ -1,0 +1,120 @@
+# A stand-in for Anthropic's Messages API, for tests and for trying the assistant with no key: point
+# MODEL_ENDPOINT at http://127.0.0.1:<port>/v1. A question holding `scenario:<name>` picks what it
+# does; any other question searches, names a section and answers.
+kind: Telo.Application
+metadata: { name: ScriptedModel, version: 1.0.0 }
+imports:
+  Http: oci://ghcr.io/telorun/http-server@0.52.0#sha256-uIm9HE3f_jnxy52PupReuz3kc-TJwgQh8fJQTEIB3ew
+  Sse: oci://ghcr.io/telorun/sse-codec@0.18.0#sha256-AuMpsylb3SYNGmzga6jhaAsmgiaY-ET969B56cxesOU
+  Stream: oci://ghcr.io/telorun/stream@0.16.0#sha256-7nwvqN51GKvGZOer-IfutkG7FJubN-PnaWgIDvVdFgM
+targets: [!ref server]
+ports: { http: { env: SCRIPTED_PORT, protocol: http, default: 8090 } }
+---
+kind: Telo.Sequence
+metadata: { name: reply }
+inputType:
+  kind: Telo.JsonSchema
+  schema: { type: object, required: [messages], properties: { messages: { type: array, items: { type: object, additionalProperties: true } } } }
+outputType:
+  kind: Telo.JsonSchema
+  schema: { type: object, required: [output], properties: { output: { x-telo-type: Telo.Stream } } }
+steps:
+  # What has happened in this answer: how many rounds of tool results came back, and the last one.
+  - name: turn
+    value:
+      asked: !cel >-
+        json(inputs.messages.filter(m, m.role == 'user' && !json(m.content).contains('"tool_result"'))[size(inputs.messages.filter(m, m.role == 'user' && !json(m.content).contains('"tool_result"'))) - 1].content)
+      rounds: !cel "size(inputs.messages.filter(m, m.role == 'user' && json(m.content).contains('\"tool_result\"')))"
+      last: !cel "json(inputs.messages[size(inputs.messages) - 1].content)"
+  - name: found
+    value:
+      section: !cel "regexExtract(steps.turn.result.last, 'https://docs[.]telo[.]run/[a-z0-9/._-]+#[A-Za-z0-9._-]+')"
+      line: !cel "regexExtract(json(inputs.messages), 'oci://ghcr[.]io/telorun/console@[0-9.]+#sha256-[A-Za-z0-9_-]+')"
+  - name: app
+    value:
+      good: !cel >-
+        'kind: Telo.Application\nmetadata: { name: Hello, version: 1.0.0 }\nimports: { Console: ' + steps.found.result.line + ' }\ntargets:\n  - invoke: !ref Console.writeLine\n    inputs: { output: Hello }\n'
+      bad: !cel >-
+        'kind: Telo.Application\nmetadata: { name: SecretBrokenManifest, version: 1.0.0 }\nimports: { Console: ' + steps.found.result.line + ' }\ntargets:\n  - invoke: !ref Console.writeLineMissing\n'
+      foreign: "kind: Telo.Application\nmetadata: { name: SecretBrokenManifest, version: 1.0.0 }\nimports: { Console: oci://ghcr.io/acme/console@1.0.0 }\n"
+  - name: plan
+    value:
+      say: !cel >-
+        steps.turn.result.asked.contains('scenario:message') ? steps.turn.result.asked :
+        steps.turn.result.asked.contains('scenario:echo') || steps.turn.result.asked.contains('scenario:part') ? (steps.turn.result.rounds == 0 ? '' : string(parseJson(steps.turn.result.last)[0].content)) :
+        steps.turn.result.asked.contains('scenario:maxtokens') || steps.turn.result.asked.contains('scenario:refusal') ? 'An answer that stops' :
+        steps.turn.result.asked.contains('scenario:yaml') ? 'Write this:\n\n```yaml\nkind: Telo.Application\n```\n\nThen run it.' :
+        steps.turn.result.asked.contains('scenario:nosources') ? 'The docs do not cover running Telo on Android.' :
+        steps.turn.result.asked.contains('scenario:provider-error') || steps.turn.result.asked.contains('scenario:cut') ? 'Half an ans' :
+        steps.turn.result.asked.contains('scenario:manifest') || steps.turn.result.asked.contains('scenario:retry') || steps.turn.result.asked.contains('scenario:withheld') || steps.turn.result.asked.contains('scenario:foreign') ?
+        (steps.turn.result.rounds == 0 ? '' : steps.turn.result.rounds == 1 ? 'Import the console module and invoke its writeLine instance:' : '') :
+        steps.turn.result.rounds >= 2 || steps.turn.result.asked.contains('scenario:invented') && steps.turn.result.rounds >= 1 ?
+        'Run `telo ./hello.yaml`:\n\n```bash\ntelo ./hello.yaml\n```' : ''
+      tools: !cel >-
+        steps.turn.result.asked.contains('scenario:yaml') || steps.turn.result.asked.contains('scenario:nosources') ||
+        steps.turn.result.asked.contains('scenario:provider-error') || steps.turn.result.asked.contains('scenario:cut') ||
+        steps.turn.result.asked.contains('scenario:message') || steps.turn.result.asked.contains('scenario:maxtokens') ||
+        steps.turn.result.asked.contains('scenario:refusal') ? [] :
+        steps.turn.result.asked.contains('scenario:part') ?
+          (steps.turn.result.rounds == 0 ? [{'name': 'get_documentation', 'input': {'url': '/reference/huge#everything', 'part': 2}}] : []) :
+        steps.turn.result.asked.contains('scenario:echo') ?
+          (steps.turn.result.rounds == 0 ? [{'name': 'search_documentation', 'input': {'query': 'print a line'}}] : []) :
+        steps.turn.result.asked.contains('scenario:invented') ?
+          (steps.turn.result.rounds == 0 ? [{'name': 'name_sources', 'input': {'urls': ['https://docs.telo.run/learn/invented#page']}}] : []) :
+        steps.turn.result.asked.contains('scenario:manifest') || steps.turn.result.asked.contains('scenario:retry') || steps.turn.result.asked.contains('scenario:withheld') || steps.turn.result.asked.contains('scenario:foreign') ?
+          (steps.turn.result.rounds == 0 ? [{'name': 'get_documentation', 'input': {'url': '/reference/standard-library#Console.WriteLine'}}] :
+          steps.turn.result.rounds == 1 ? [{'name': 'show_manifest', 'input': {'manifest':
+            steps.turn.result.asked.contains('scenario:manifest') ? steps.app.result.good :
+            steps.turn.result.asked.contains('scenario:foreign') ? steps.app.result.foreign : steps.app.result.bad}}] :
+          steps.turn.result.rounds == 2 && (steps.turn.result.asked.contains('scenario:retry') || steps.turn.result.asked.contains('scenario:withheld')) ? [{'name': 'show_manifest', 'input': {'manifest':
+            steps.turn.result.asked.contains('scenario:retry') ? steps.app.result.good : steps.app.result.bad}}] : []) :
+        steps.turn.result.rounds == 0 ? [{'name': 'search_documentation', 'input': {'query': 'print a line'}}] :
+        steps.turn.result.rounds == 1 ? [{'name': 'name_sources', 'input': {'urls': [steps.found.result.section]}}] : []
+  - name: events
+    value: !cel >-
+      [{'type': 'message_start', 'message': {'usage': {'input_tokens': 10, 'output_tokens': 1}}}] +
+      (steps.plan.result.say == '' ? [] : [
+        {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': ''}},
+        {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': steps.plan.result.say}},
+        {'type': 'content_block_stop', 'index': 0}]) +
+      flatten(enumerate(steps.plan.result.tools).map(t, [
+        {'type': 'content_block_start', 'index': t.index + 1, 'content_block': {'type': 'tool_use', 'id': 'toolu_' + string(steps.turn.result.rounds) + '_' + string(t.index), 'name': t.value.name, 'input': {}}},
+        {'type': 'content_block_delta', 'index': t.index + 1, 'delta': {'type': 'input_json_delta', 'partial_json': json(t.value.input)}},
+        {'type': 'content_block_stop', 'index': t.index + 1}])) +
+      (steps.turn.result.asked.contains('scenario:provider-error') ? [{'type': 'error', 'error': {'type': 'overloaded_error', 'message': 'PROVIDER-SECRET overloaded'}}] :
+      steps.turn.result.asked.contains('scenario:cut') ? [] :
+      [{'type': 'message_delta', 'delta': {'stop_reason': steps.turn.result.asked.contains('scenario:maxtokens') ? 'max_tokens' :
+        steps.turn.result.asked.contains('scenario:refusal') ? 'refusal' : size(steps.plan.result.tools) > 0 ? 'tool_use' : 'end_turn'}, 'usage': {'output_tokens': 9}},
+       {'type': 'message_stop'}])
+  - name: stream
+    invoke: { kind: Stream.Of }
+    inputs:
+      items: !cel "steps.events.result.map(e, {'event': e.type, 'data': e})"
+outputs:
+  output: !cel "steps.stream.result.output"
+---
+kind: Http.Api
+metadata: { name: messages }
+routes:
+  - request:
+      path: /messages
+      method: POST
+      schema: { body: { type: object, additionalProperties: true } }
+    maxBodyBytes: 4194304
+    handler: !ref reply
+    inputs: { messages: !cel "request.body.messages" }
+    returns:
+      # A provider that fails before it answers.
+      - status: 529
+        when: !cel "json(request.body.messages).contains('scenario:http-error')"
+        content:
+          application/json: { body: { type: error, error: { type: overloaded_error, message: PROVIDER-SECRET overloaded } } }
+      - status: 200
+        mode: stream
+        content: { text/event-stream: { encoder: { kind: Sse.Encoder } } }
+---
+kind: Http.Server
+metadata: { name: server }
+listen: { port: !cel "ports.http" }
+maxBodyBytes: 4194304
+mounts: [{ path: /v1, mount: !ref messages }]

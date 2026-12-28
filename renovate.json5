@@ -1,0 +1,74 @@
+// Renovate keeps one file here: sources.yaml, the releases the documentation is built from.
+// The full build is the pull request's check; a green one merges itself.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  enabledManagers: ["custom.regex"],
+  // No schedule and no waiting age: a release is documented as soon as it is seen. Nothing here
+  // holds a minor back, and telo releases breaking changes as 0.x minors.
+  prHourlyLimit: 0,
+  automerge: true,
+  platformAutomerge: false,
+  rebaseWhen: "behind-base-branch",
+
+  // SET THIS to the GitHub login of the maintainer: who a pull request whose build fails is
+  // assigned to. While it is empty nobody is.
+  assignees: [],
+
+  customManagers: [
+    {
+      customType: "regex",
+      description: "telo's newest final release",
+      managerFilePatterns: ["/^sources\\.yaml$/"],
+      matchStrings: ["telo: \\{[^}]*\\bcurrent: (?<currentValue>[^,\\s}]+)"],
+      depNameTemplate: "telo",
+      depTypeTemplate: "telo-current",
+      packageNameTemplate: "https://github.com/telorun/telo",
+      datasourceTemplate: "git-tags",
+      extractVersionTemplate: "^kernel@(?<version>.+)$",
+      versioningTemplate: "npm",
+    },
+    {
+      customType: "regex",
+      description: "telo's newest release, candidates included, for /next/",
+      managerFilePatterns: ["/^sources\\.yaml$/"],
+      matchStrings: ["telo: \\{[^}]*\\bnext: (?<currentValue>[^,\\s}]+)"],
+      depNameTemplate: "telo",
+      depTypeTemplate: "telo-next",
+      packageNameTemplate: "https://github.com/telorun/telo",
+      datasourceTemplate: "git-tags",
+      extractVersionTemplate: "^kernel@(?<version>.+)$",
+      versioningTemplate: "npm",
+    },
+    {
+      customType: "regex",
+      description: "the platform, by its Studio server releases",
+      managerFilePatterns: ["/^sources\\.yaml$/"],
+      matchStrings: ["platform: \\{[^}]*\\bstudio-server: (?<currentValue>[^,\\s}]+)"],
+      depNameTemplate: "platform",
+      depTypeTemplate: "platform",
+      packageNameTemplate: "https://github.com/telorun/platform",
+      datasourceTemplate: "git-tags",
+      extractVersionTemplate: "^apps/studio-server@(?<version>.+)$",
+      versioningTemplate: "npm",
+    },
+  ],
+
+  packageRules: [
+    {
+      description: "A final release is never a candidate",
+      matchDepTypes: ["telo-current", "platform"],
+      ignoreUnstable: true,
+    },
+    {
+      description: "/next/ follows candidates",
+      matchDepTypes: ["telo-next"],
+      ignoreUnstable: false,
+      respectLatest: false,
+    },
+    {
+      description: "Both of telo's lines move in one pull request",
+      matchDepNames: ["telo"],
+      groupName: "telo",
+    },
+  ],
+}

@@ -1,0 +1,42 @@
+# Real questions for the assistant, run before launch and before a change of model or prompt ships.
+# `links` is the section an answer must link (any one of a list); `links: none` is a question the
+# documentation does not answer, so no address may be linked.
+- question: How do I create my first Telo application?
+  page: /learn/getting-started
+  links: [/learn/getting-started, /learn/first-http-api]
+- question: How do I validate the query parameters of an HTTP route?
+  page: /learn/first-http-api
+  links: [/learn/first-http-api, /reference/standard-library#HttpServer.Api]
+- question: What does CEL_UNKNOWN_FIELD mean?
+  page: /reference/diagnostics
+  links: [/reference/diagnostics#CEL_UNKNOWN_FIELD]
+- question: How do I test a manifest?
+  page: /build
+  links: [/build/testing]
+- question: How do I start a real database in a test?
+  page: /build/testing
+  links: [/build/integration-tests]
+- question: How do I make a long running workflow continue after a crash?
+  page: /build/composing-behaviour
+  links: [/build/durable-execution]
+- question: How do I turn my application into a single executable file?
+  page: /deploy
+  links: [/deploy/packaging-an-app]
+- question: How do I pass configuration to an application?
+  page: /learn/how-telo-works
+  links: [/build/configuration]
+- question: How do I release a new version of a library?
+  page: /release
+  links: [/release, /release/modules]
+- question: How do I get logs as JSON?
+  page: /build/logging-basics
+  links: [/build/logging, /build/logging-basics]
+- question: Does Telo run on Android?
+  page: /
+  links: none
+- question: What is the price of a Telo support contract?
+  page: /learn/licensing
+  links: none
+- question: How do I configure a Kafka consumer group with exactly once delivery?
+  page: /build
+  links: none

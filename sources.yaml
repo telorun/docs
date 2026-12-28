@@ -1,0 +1,5 @@
+# Released versions the documentation is built from. Renovate moves them (renovate.json5).
+# `telo.next` follows candidates too: /next/ is built while it is a candidate of a later version
+# than `telo.current`.
+telo: { current: 0.150.0, next: 0.150.0 }
+platform: { studio-server: 0.7.0 }

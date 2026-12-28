@@ -1,0 +1,182 @@
+# The only list of pages: a page is on the site when it is listed here.
+# `page` is <source>:<path in that repository>; every address is written, never derived.
+
+- tab: Learn
+  groups:
+    - pages:
+        - { label: Quickstart, page: "telo:docs/guides/getting-started.md", address: /learn/getting-started }
+        - { label: Your first HTTP API, page: "telo:docs/guides/first-http-api.md", address: /learn/first-http-api }
+        - { label: Examples, page: "telo:examples/INDEX.md", address: /examples }
+    - label: How Telo works
+      pages:
+        - { label: How Telo works, page: "telo:docs/guides/how-telo-works.md", address: /learn/how-telo-works }
+        - { label: "!ref and !cel", page: "telo:docs/guides/refs-and-cel.md", address: /learn/refs-and-cel }
+        - { label: Catching errors early, page: "telo:docs/guides/static-analysis.md", address: /learn/static-analysis }
+        - { label: Libraries, page: "telo:docs/guides/libraries.md", address: /learn/libraries }
+        - { label: Glossary, page: "telo:docs/guides/glossary.md", address: /learn/glossary }
+    - label: "Is it for you?"
+      pages:
+        - { label: What you get for free, page: "telo:docs/guides/what-you-get.md", address: /learn/what-you-get }
+        - { label: Compared to low-code platforms, page: "telo:docs/guides/vs-low-code.md", address: /learn/vs-low-code }
+        - { label: Coming from somewhere else, page: "telo:docs/guides/coming-from.md", address: /learn/coming-from }
+        - { label: Licensing, page: "telo:docs/guides/licensing.md", address: /learn/licensing }
+- tab: Build
+  groups:
+    - pages:
+        - { label: Overview, page: "telo:docs/build/overview.md", address: /build }
+    - label: Capabilities
+      pages:
+        - { label: User interfaces, page: "telo:apps/hub/guides/build-ui.md", address: /build/user-interfaces }
+        - { label: Databases, page: "telo:docs/guides/talking-to-a-database.md", address: /build/talking-to-a-database }
+        - { label: Composing behaviour, page: "telo:docs/guides/composing-behaviour.md", address: /build/composing-behaviour }
+        - { label: Durable execution, page: "telo:docs/guides/durable-execution.md", address: /build/durable-execution }
+        - { label: Crawling websites, page: "telo:docs/guides/crawling-websites.md", address: /build/crawling-websites }
+    - label: Configure
+      pages:
+        - { label: Configuration, page: "telo:docs/guides/configuration.md", address: /build/configuration }
+        - { label: Choosing by configuration, page: "telo:docs/guides/choosing-by-configuration.md", address: /build/choosing-by-configuration }
+        - { label: Declaring a need, page: "telo:docs/guides/declaring-a-need.md", address: /build/declaring-a-need }
+        - { label: Providing needs, page: "telo:docs/guides/providing-needs.md", address: /build/providing-needs }
+        - { label: Embedding files, page: "telo:docs/guides/embedding-files.md", address: /build/embedding-files }
+    - label: Test and observe
+      pages:
+        - { label: Testing manifests, page: "telo:docs/build/testing.md", address: /build/testing }
+        - { label: Tests with real services, page: "telo:apps/hub/guides/write-integration-tests.md", address: /build/integration-tests }
+        - { label: Logging basics, page: "telo:docs/guides/logging-basics.md", address: /build/logging-basics }
+        - { label: Logging, page: "telo:docs/guides/logging.md", address: /build/logging }
+        - { label: Tracing, page: "telo:docs/guides/tracing.md", address: /build/tracing }
+        - { label: Metrics, page: "telo:docs/guides/metrics.md", address: /build/metrics }
+    - label: Tools
+      pages:
+        - { label: Telo Studio, page: "platform:docs/studio.md", address: /build/studio }
+        - { label: VS Code, page: "telo:ide/vscode/README.md", address: /build/vscode }
+        - { label: Editing against a telo version, page: "telo:docs/guides/editor-telo-version.md", address: /build/editor-telo-version }
+        - { label: Coding agents, page: "telo:docs/coding-agents.md", address: /build/coding-agents }
+        - { label: Style guide, page: "telo:docs/guides/style-guide.md", address: /build/style-guide }
+- tab: Release
+  groups:
+    - pages:
+        - { label: Overview, page: "telo:docs/guides/versioning-and-releases.md", address: /release }
+    - label: Reference
+      pages:
+        - { label: Workspace file, page: "telo:docs/guides/workspaces.md", address: /release/workspace-file }
+    - label: Telo modules
+      pages:
+        - { label: Releasing modules, page: "telo:docs/extend/releasing-modules.md", address: /release/modules }
+        - { label: Runtime requirements, page: "telo:docs/extend/declaring-runtime-requirements.md", address: /release/runtime-requirements }
+- tab: Deploy
+  groups:
+    - pages:
+        - { label: Overview, page: "telo:docs/deploy/overview.md", address: /deploy }
+        - { label: Sharing a local run, page: "telo:docs/guides/sharing-a-local-run.md", address: /deploy/sharing-a-local-run }
+    - label: Package
+      pages:
+        - { label: Package an application, page: "telo:docs/guides/packaging-an-app.md", address: /deploy/packaging-an-app }
+        - { label: Distribute an application, page: "telo:docs/guides/distributing-an-application.md", address: /deploy/distributing-an-application }
+        - { label: Docker image, page: "telo:docs/deploy/docker.md", address: /deploy/docker }
+        - { label: AWS Lambda, page: "telo:docs/deploy/lambda.md", address: /deploy/lambda }
+    - label: Host it yourself
+      pages:
+        - { label: Self-hosting, page: "platform:docs/self-hosting.md", address: /deploy/self-hosting }
+        - { label: Machines without Docker, page: "platform:docs/machines.md", address: /deploy/machines }
+        - { label: Kubernetes, page: "platform:docs/kubernetes.md", address: /deploy/kubernetes }
+        - { label: Scale to zero, page: "platform:docs/scale-to-zero.md", address: /deploy/scale-to-zero }
+        - { label: Deploy from CI, page: "telo:docs/deploy/from-ci.md", address: /deploy/from-ci }
+    - label: Operate
+      pages:
+        - { label: Running in production, page: "telo:docs/deploy/production.md", address: /deploy/production }
+        - { label: Upgrades, page: "telo:docs/deploy/upgrades.md", address: /deploy/upgrades }
+        - { label: Security, page: "telo:docs/deploy/security.md", address: /deploy/security }
+- tab: Extend
+  groups:
+    - label: Start
+      pages:
+        - { label: Overview, page: "telo:sdk/README.md", address: /extend/sdk }
+        - { label: Authoring a module, page: "telo:docs/extend/authoring-a-module.md", address: /extend/authoring-a-module }
+        - { label: Designing a library, page: "telo:apps/hub/guides/design-library.md", address: /extend/design-library }
+        - { label: Node.js SDK, page: "telo:sdk/nodejs/README.md", address: /extend/sdk/nodejs }
+        - { label: Rust SDK, page: "telo:sdk/rust/README.md", address: /extend/sdk/rust }
+    - label: Shape a kind
+      pages:
+        - { label: Templated definitions, page: "telo:docs/extend/templated-definitions.md", address: /extend/templated-definitions }
+        - { label: Kind inheritance, page: "telo:docs/extend/kind-inheritance.md", address: /extend/kind-inheritance }
+        - { label: Step bodies, page: "telo:docs/extend/step-bodies.md", address: /extend/step-bodies }
+        - { label: CEL functions, page: "telo:docs/extend/cel-functions.md", address: /extend/cel-functions }
+    - label: Check it
+      pages:
+        - { label: Resource rules, page: "telo:docs/extend/resource-rules.md", address: /extend/resource-rules }
+        - { label: Referrer rules, page: "telo:docs/extend/referrer-rules.md", address: /extend/referrer-rules }
+        - { label: Execution zones, page: "telo:docs/extend/execution-zones.md", address: /extend/execution-zones }
+        - { label: Repeat safety, page: "telo:docs/extend/repeat-safety.md", address: /extend/repeat-safety }
+    - label: Compose and ship
+      pages:
+        - { label: Resource inputs, page: "telo:docs/extend/library-resource-inputs.md", address: /extend/library-resource-inputs }
+        - { label: Need types, page: "telo:docs/extend/need-types.md", address: /extend/need-types }
+        - { label: Need provisioners, page: "telo:docs/extend/need-provisioners.md", address: /extend/need-provisioners }
+        - { label: Native files, page: "telo:docs/extend/native-files.md", address: /extend/native-files }
+        - { label: Browser entries, page: "telo:docs/extend/browser-entries.md", address: /extend/browser-entries }
+        - { label: Manifest migrations, page: "telo:docs/extend/manifest-migrations.md", address: /extend/manifest-migrations }
+    - label: Advanced
+      collapsed: true
+      pages:
+        - { label: Re-exporting a contract, page: "telo:docs/extend/library-exports.md", address: /extend/library-exports }
+        - { label: Consuming needs, page: "telo:docs/extend/consuming-needs.md", address: /extend/consuming-needs }
+        - { label: Sensitive contract fields, page: "telo:docs/extend/sensitive-contract-fields.md", address: /extend/sensitive-contract-fields }
+        - { label: Schema projections, page: "telo:docs/extend/schema-projections.md", address: /extend/schema-projections }
+        - { label: Telo formats, page: "telo:docs/extend/telo-formats.md", address: /extend/telo-formats }
+        - { label: Reading a text, page: "telo:docs/extend/text-records.md", address: /extend/text-records }
+        - { label: Accessor fields, page: "telo:docs/extend/accessor-fields.md", address: /extend/accessor-fields }
+        - { label: Referrer-typed bindings, page: "telo:docs/extend/referrer-typed-bindings.md", address: /extend/referrer-typed-bindings }
+        - { label: Reference slot outputs, page: "telo:docs/extend/reference-slot-outputs.md", address: /extend/reference-slot-outputs }
+        - { label: Path templates, page: "telo:docs/extend/path-templates.md", address: /extend/path-templates }
+        - { label: Synthesized schemas, page: "telo:docs/extend/synthesized-schemas.md", address: /extend/synthesized-schemas }
+        - { label: Controller protocol, page: "telo:docs/extend/controller-protocol.md", address: /extend/controller-protocol }
+        - { label: Templating engines, page: "telo:templating/nodejs/docs/templating-engines.md", address: /extend/sdk/nodejs/templating-engines }
+- tab: Reference
+  groups:
+    - pages:
+        - { label: Telo CLI, page: "telo:cli/README.md", address: /reference/cli }
+        - { label: Standard library, page: "telo:docs/reference/standard-library.md", address: /reference/standard-library }
+        - { label: CEL functions, page: "telo:docs/cel-reference.md", address: /cel }
+        - { label: Diagnostics, page: "telo:docs/reference/diagnostics.md", address: /reference/diagnostics }
+        - { label: Environment variables, page: "telo:docs/reference/environment-variables.md", address: /reference/environment-variables }
+        - { label: Platform environment variables, page: "platform:docs/environment-variables.md", address: /reference/platform-environment-variables }
+        - { label: Benchmarks, page: "telo:docs/reference/benchmarks.md", address: /reference/benchmarks }
+        - { label: Authoring primer, page: "telo:docs/authoring-primer.md", address: /reference/authoring-primer }
+    - label: Kernel concepts
+      collapsed: true
+      pages:
+        - { label: Overview, page: "telo:kernel/README.md", address: /reference/kernel }
+        - { label: Resource definition, page: "telo:kernel/docs/resource-definition.md", address: /reference/kernel/resource-definition }
+        - { label: Resource lifecycle, page: "telo:kernel/docs/resource-lifecycle.md", address: /reference/kernel/resource-lifecycle }
+        - { label: Resource references, page: "telo:kernel/docs/resource-references.md", address: /reference/kernel/resource-references }
+        - { label: Inheritance, page: "telo:kernel/docs/inheritance.md", address: /reference/kernel/inheritance }
+        - { label: Evaluation context, page: "telo:kernel/docs/evaluation-context.md", address: /reference/kernel/evaluation-context }
+        - { label: Data types, page: "telo:kernel/docs/data-types.md", address: /reference/kernel/data-types }
+        - { label: Observed state, page: "telo:kernel/docs/observed-state.md", address: /reference/kernel/observed-state }
+        - { label: Invoke cancellation, page: "telo:kernel/docs/invoke-cancellation.md", address: /reference/kernel/invoke-cancellation }
+        - { label: Roles, page: "telo:kernel/docs/capabilities.md", address: /reference/kernel/capabilities }
+        - { label: Operation role, page: "telo:kernel/docs/capabilities/invocable.md", address: /reference/kernel/capabilities/invocable }
+        - { label: Topology, page: "telo:kernel/docs/topology.md", address: /reference/kernel/topology }
+        - { label: Sequence topology, page: "telo:kernel/docs/topologies/sequence.md", address: /reference/kernel/topologies/sequence }
+        - { label: Router topology, page: "telo:kernel/docs/topologies/router.md", address: /reference/kernel/topologies/router }
+        - { label: Module system, page: "telo:kernel/docs/modules.md", address: /reference/kernel/modules }
+        - { label: Application environment variables, page: "telo:kernel/docs/application-env-variables.md", address: /reference/kernel/application-env-variables }
+        - { label: Application ports, page: "telo:kernel/docs/application-ports.md", address: /reference/kernel/application-ports }
+        - { label: Controllers, page: "telo:kernel/docs/controllers.md", address: /reference/kernel/controllers }
+    - label: Specifications
+      collapsed: true
+      pages:
+        - { label: Controller protocol, page: "telo:kernel/specs/controller-protocol.md", address: /reference/kernel/specs/controller-protocol }
+        - { label: Invocation contract, page: "telo:kernel/specs/invocation-contract.md", address: /reference/kernel/specs/invocation-contract }
+        - { label: Revertible effects, page: "telo:kernel/specs/revertible-effects.md", address: /reference/kernel/specs/revertible-effects }
+        - { label: Execution zones, page: "telo:kernel/specs/execution-zones.md", address: /reference/kernel/specs/execution-zones }
+        - { label: Durable execution, page: "telo:kernel/specs/durable-execution.md", address: /reference/kernel/specs/durable-execution }
+        - { label: Logging, page: "telo:kernel/specs/logging.md", address: /reference/kernel/specs/logging }
+        - { label: Tracing, page: "telo:kernel/specs/tracing.md", address: /reference/kernel/specs/tracing }
+        - { label: Metrics, page: "telo:kernel/specs/metrics.md", address: /reference/kernel/specs/metrics }
+        - { label: Module artifact, page: "telo:kernel/specs/module-artifact.md", address: /reference/kernel/specs/module-artifact }
+        - { label: Registry and source mirrors, page: "telo:kernel/specs/registry-mirrors.md", address: /reference/kernel/specs/registry-mirrors }
+        - { label: Localhost names, page: "telo:kernel/specs/localhost-names.md", address: /reference/kernel/specs/localhost-names }
+        - { label: Application arguments, page: "telo:kernel/specs/application-arguments.md", address: /reference/kernel/specs/application-arguments }
+        - { label: Built-in vocabulary, page: "telo:kernel/specs/builtin-vocabulary.md", address: /reference/kernel/specs/builtin-vocabulary }

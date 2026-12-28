@@ -1,0 +1,206 @@
+kind: Telo.Application
+metadata:
+  name: QuestionLimitsTest
+  version: 1.0.0
+  description: >-
+    Fifty questions a day per address (a /64 for IPv6), counted by the proxy's own forwarding entry
+    so a forged one changes nothing, and five hundred a day for everyone, which no number of
+    addresses resets.
+imports:
+  App: oci://ghcr.io/telorun/app@0.12.0#sha256-Vg8TwO8NGY42wwSD-B5QnftY_9s37gUmQft5jb7bNTs
+  Assert: oci://ghcr.io/telorun/assert@0.26.1#sha256-Poxm6ATRL3N5fQ3MWcYxJYRpwdvnTL8RyiYcX-QGOOo
+  Run: oci://ghcr.io/telorun/run@0.38.0#sha256-oVb2J7H-3ogoK321drmilB2IkWk_nIK8R-uMN3AgOvA
+  HttpClient: oci://ghcr.io/telorun/http-client@0.29.0#sha256-sb2TXGAbciSvNlwjBPPacuj6FQcK8EgKdiu56n7agjA
+targets: [!ref test]
+variables:
+  telo: { env: DOCS_TEST_TELO, type: string }
+  dataDir:
+    env: DOCS_TEST_DATA
+    type: string
+    x-telo-type: { name: Telo.HostPath, entry: directory }
+    default: .test/data
+ports: { model: { env: DOCS_TEST_LIMITS_MODEL_PORT, protocol: http, default: 8492 } }
+---
+kind: HttpClient.Request
+metadata: { name: ask }
+method: POST
+---
+# One question from the address the one proxy in front reports last.
+kind: Telo.Sequence
+metadata: { name: askFrom }
+inputType:
+  kind: Telo.JsonSchema
+  schema: { type: object, additionalProperties: false, required: [url, forwarded], properties: { url: { type: string }, forwarded: { type: string } } }
+outputType:
+  kind: Telo.JsonSchema
+  schema:
+    type: object
+    required: [status, body, headers]
+    properties: { status: { type: integer }, body: { type: string }, headers: { type: object, additionalProperties: true } }
+steps:
+  - name: request
+    invoke: !ref ask
+    inputs:
+      url: !cel "inputs.url"
+      headers: { x-forwarded-for: !cel "inputs.forwarded" }
+      responseType: text
+      body: { question: "scenario:nosources", history: [], page: /, telo: !cel "variables.telo" }
+outputs:
+  status: !cel "steps.request.result.status"
+  body: !cel "steps.request.result.body"
+  headers: !cel "steps.request.result.headers"
+---
+kind: Run.Iteration
+metadata: { name: askMany }
+inputType:
+  kind: Telo.JsonSchema
+  schema:
+    type: object
+    additionalProperties: false
+    required: [url, forwarded]
+    properties: { url: { type: string }, forwarded: { type: array, items: { type: string } } }
+collection: !cel "inputs.forwarded"
+steps:
+  - name: one
+    invoke: !ref askFrom
+    inputs: { url: !cel "inputs.url", forwarded: !cel "item" }
+---
+# Many questions at once, answered as their statuses.
+kind: Run.Projection
+metadata: { name: flood }
+inputType:
+  kind: Telo.JsonSchema
+  schema:
+    type: object
+    additionalProperties: false
+    required: [url, forwarded]
+    properties: { url: { type: string }, forwarded: { type: array, items: { type: string } } }
+collection: !cel "inputs.forwarded"
+concurrency: 32
+steps:
+  - name: one
+    invoke: !ref askFrom
+    inputs: { url: !cel "inputs.url", forwarded: !cel "item" }
+outputs: { status: !cel "steps.one.result.status" }
+---
+kind: Telo.Sequence
+metadata: { name: test }
+with:
+  - kind: App.Instance
+    metadata: { name: model }
+    source: ./__fixtures__/scripted-model.yaml
+    ports: { http: !cel "ports.model" }
+  - kind: App.Instance
+    metadata: { name: behindProxy }
+    source: ../telo.yaml
+    ports: { http: 0 }
+    variables: { dataDir: !cel "variables.dataDir", trustedProxyHops: 1, modelEndpoint: !interpolate "http://127.0.0.1:${{ ports.model }}/v1" }
+    secrets: { anthropicApiKey: unused }
+  - kind: App.Instance
+    metadata: { name: direct }
+    source: ../telo.yaml
+    ports: { http: 0 }
+    variables: { dataDir: !cel "variables.dataDir", modelEndpoint: !interpolate "http://127.0.0.1:${{ ports.model }}/v1" }
+    secrets: { anthropicApiKey: unused }
+targets: [!ref model, !ref behindProxy, !ref direct]
+steps:
+  - name: urls
+    value:
+      proxied: !interpolate "http://127.0.0.1:${{ resources.behindProxy.status.ports.http }}/answers"
+      direct: !interpolate "http://127.0.0.1:${{ resources.direct.status.ports.http }}/answers"
+  - name: first
+    invoke: !ref askMany
+    inputs:
+      url: !cel "steps.urls.result.proxied"
+      forwarded: !cel "range(49).map(i, '10.0.0.1')"
+  - name: fiftieth
+    invoke: !ref askFrom
+    inputs: { url: !cel "steps.urls.result.proxied", forwarded: 10.0.0.1 }
+  - name: forged
+    invoke: !ref askFrom
+    inputs: { url: !cel "steps.urls.result.proxied", forwarded: "6.6.6.6, 10.0.0.1" }
+  - name: another
+    invoke: !ref askFrom
+    inputs: { url: !cel "steps.urls.result.proxied", forwarded: 10.0.0.2 }
+  - name: verifyAddress
+    invoke: { kind: Assert.Equals }
+    inputs:
+      actual:
+        statuses: !cel "[steps.fiftieth.result.status, steps.forged.result.status, steps.another.result.status]"
+        problem: !cel "parseJson(steps.forged.result.body)"
+        type: !cel "steps.forged.result.headers['content-type'].startsWith('application/problem+json')"
+        retry: !cel "int(steps.forged.result.headers['retry-after']) > 0"
+      expected:
+        statuses: [200, 429, 200]
+        problem: { type: about:blank, title: Too Many Requests, status: 429, detail: You have asked 50 questions in the last 24 hours. Search still works., code: ERR_QUESTIONS_THROTTLED }
+        type: true
+        retry: true
+  # One /64 however it is written, and a mapped IPv4 address as itself.
+  - name: block
+    invoke: !ref askMany
+    inputs:
+      url: !cel "steps.urls.result.proxied"
+      forwarded: !cel "range(50).map(i, '2001:db8:0:1::' + string(i + 1))"
+  - name: sameBlock
+    invoke: !ref askFrom
+    inputs: { url: !cel "steps.urls.result.proxied", forwarded: "2001:0DB8:0000:0001:ffff:ffff:ffff:ffff" }
+  - name: nextBlock
+    invoke: !ref askFrom
+    inputs: { url: !cel "steps.urls.result.proxied", forwarded: "2001:db8:0:2::1" }
+  - name: mapped
+    invoke: !ref askFrom
+    inputs: { url: !cel "steps.urls.result.proxied", forwarded: "::ffff:10.0.0.1" }
+  - name: verifyBlock
+    invoke: { kind: Assert.Equals }
+    inputs:
+      actual: !cel "[steps.sameBlock.result.status, steps.nextBlock.result.status, steps.mapped.result.status]"
+      expected: [429, 200, 429]
+  # 102 questions are counted; 398 more, from addresses of their own, use the day's 500.
+  - name: day
+    invoke: !ref askMany
+    inputs:
+      url: !cel "steps.urls.result.proxied"
+      forwarded: !cel "range(398).map(i, '10.1.0.' + string(i / 50))"
+  - name: past
+    invoke: !ref askFrom
+    inputs: { url: !cel "steps.urls.result.proxied", forwarded: 10.9.9.9 }
+  - name: verifyDay
+    invoke: { kind: Assert.Equals }
+    inputs:
+      actual:
+        status: !cel "steps.past.result.status"
+        problem: !cel "parseJson(steps.past.result.body)"
+        retry: !cel "int(steps.past.result.headers['retry-after']) > 0"
+      expected:
+        status: 503
+        problem: { type: about:blank, title: Service Unavailable, status: 503, detail: The assistant is unavailable. Search still works., code: ERR_ASSISTANT_UNAVAILABLE }
+        retry: true
+  # More addresses than a store of counts holds do not bring the day back.
+  - name: many
+    invoke: !ref flood
+    inputs:
+      url: !cel "steps.urls.result.proxied"
+      forwarded: !cel "range(10001).map(i, '10.' + string(20 + i / 250) + '.' + string(i % 250) + '.1')"
+  - name: after
+    invoke: !ref askFrom
+    inputs: { url: !cel "steps.urls.result.proxied", forwarded: 10.9.9.10 }
+  - name: verifyHeld
+    invoke: { kind: Assert.Equals }
+    inputs:
+      actual:
+        - !cel "size(steps.many.result)"
+        - !cel "size(steps.many.result.filter(r, r.status != 503))"
+        - !cel "steps.after.result.status"
+      expected: [10001, 0, 503]
+  # With no proxy in front, a forwarding header is only what the sender wrote.
+  - name: forgedOwn
+    invoke: !ref askMany
+    inputs:
+      url: !cel "steps.urls.result.direct"
+      forwarded: !cel "range(50).map(i, '10.2.0.' + string(i))"
+  - name: forgedAgain
+    invoke: !ref askFrom
+    inputs: { url: !cel "steps.urls.result.direct", forwarded: 10.2.0.200 }
+  - name: verifyDirect
+    invoke: { kind: Assert.Equals }
+    inputs: { actual: !cel "steps.forgedAgain.result.status", expected: 429 }

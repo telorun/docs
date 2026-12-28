@@ -1,0 +1,10 @@
+apiVersion: v2
+name: docs-server
+description: The assistant behind Ask on docs.telo.run and the documentation's MCP server, with its index built into the image.
+type: application
+# Both are set when the chart is published: one version for the image and the chart, only rising.
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://docs.telo.run
+sources:
+  - https://github.com/telorun/docs

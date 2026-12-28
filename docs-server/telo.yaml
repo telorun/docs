@@ -1,0 +1,787 @@
+kind: Telo.Application
+metadata:
+  name: DocsServer
+  version: 0.1.0
+  description: >-
+    Answers questions about the Telo documentation and serves it to coding agents: an assistant
+    behind POST /answers and an MCP server with search and read tools, from an index built into its
+    image.
+  license: MIT
+imports:
+  Ai: oci://ghcr.io/telorun/ai@0.42.0#sha256-6oZjJEdeK2Ko-jKlAnnibMcDdmCoVpuXByf0vxkv8V0
+  Anthropic: oci://ghcr.io/telorun/anthropic@0.19.0#sha256-S2uUhg0qdYCPyg08QjcVkOOqakG-h-nhAuD-p5uiMkU
+  CacheMemory: oci://ghcr.io/telorun/cache-memory@0.14.0#sha256-FkniDOrbwNGV35X2y-WZ3bbXuYP4nVMIYhougkpIZwQ
+  Http: oci://ghcr.io/telorun/http-server@0.52.0#sha256-uIm9HE3f_jnxy52PupReuz3kc-TJwgQh8fJQTEIB3ew
+  HttpClient: oci://ghcr.io/telorun/http-client@0.29.0#sha256-sb2TXGAbciSvNlwjBPPacuj6FQcK8EgKdiu56n7agjA
+  KvStoreMemory: oci://ghcr.io/telorun/kv-store-memory@0.10.0#sha256-YncdZQpdgvnAZlLwdnZSjPO55eI_QV9C-Z3yxSssyG4
+  Lease: oci://ghcr.io/telorun/lease@0.18.0#sha256-5_sULovazumgJheJWaQlsvQJyCGcE1is2eI7HdK_G9E
+  Log: oci://ghcr.io/telorun/log@0.4.0#sha256-tip1I6T0AePVEmeGBBEAG8cHDfu_3etz1SD9jTIZ5Eg
+  Mcp: oci://ghcr.io/telorun/mcp-server@0.30.0#sha256-V1T0QZzJMMIgiVW4U_iN7V3i23rk_d5ihssxx8dD1iU
+  RateLimit: oci://ghcr.io/telorun/rate-limit@0.16.0#sha256-Q7uFxjxhkflMf_NY12Gozwq7UiDc6IwJQe4NZtEkFmc
+  Shell: oci://ghcr.io/telorun/shell@0.15.0#sha256-Zf-iwIS18ECkrhNpUUyjnXMWLq4LxWm2KnExhNS1ojI
+  Sse: oci://ghcr.io/telorun/sse-codec@0.18.0#sha256-AuMpsylb3SYNGmzga6jhaAsmgiaY-ET969B56cxesOU
+  SQLite: oci://ghcr.io/telorun/sqlite@0.20.1#sha256-Np5Gksw6BG0GZcmi_ngx7G-AikdPPMsLu_zuaj66tRI
+  Stream: oci://ghcr.io/telorun/stream@0.16.0#sha256-7nwvqN51GKvGZOer-IfutkG7FJubN-PnaWgIDvVdFgM
+targets: [!ref server]
+ports: { http: { env: PORT, protocol: http, default: 8080 } }
+secrets: { anthropicApiKey: { env: ANTHROPIC_API_KEY, type: string, minLength: 1 } }
+variables:
+  modelEndpoint: { env: MODEL_ENDPOINT, type: string, default: "https://api.anthropic.com/v1" }
+  trustedProxyHops: { env: TRUSTED_PROXY_HOPS, type: integer, minimum: 0, default: 0 }
+  # What index/build.mjs wrote; the image's is beside this file. Only tests set it.
+  dataDir:
+    env: DATA_DIR
+    type: string
+    x-telo-type: { name: Telo.HostPath, entry: directory }
+    default: data
+---
+kind: SQLite.Connection
+metadata: { name: index }
+file: !cel "variables.dataDir.joinPath('index.sqlite')"
+---
+kind: Telo.JsonSchema
+metadata: { name: Address }
+schema:
+  type: object
+  additionalProperties: false
+  required: [url, title]
+  properties: { url: { type: string }, title: { type: string } }
+---
+# The one search, held by the MCP server and by the assistant.
+kind: Telo.Sequence
+metadata: { name: searchDocumentation }
+inputType:
+  kind: Telo.JsonSchema
+  schema:
+    type: object
+    additionalProperties: false
+    required: [query, telo]
+    properties: { query: { type: string }, telo: { type: string } }
+outputType:
+  kind: Telo.JsonSchema
+  schema:
+    type: object
+    additionalProperties: false
+    required: [text, found]
+    properties:
+      text: { type: string }
+      found: { type: array, items: !ref Address }
+steps:
+  - name: edition
+    invoke: { kind: SQLite.Query, connection: !ref index }
+    inputs:
+      sql: SELECT telo, prefix, origin, telo = ? AS held FROM editions WHERE telo = ? OR current = 1 ORDER BY held DESC LIMIT 1
+      bindings: [!cel "inputs.telo", !cel "inputs.telo"]
+  - name: terms
+    value:
+      wanted: !cel "trim(regexReplace(lower(inputs.query), '\\\\s+', ' '))"
+      match: !cel >-
+        size(regexExtractAll(lower(inputs.query), '[a-z0-9_]+')) == 0 ? '""' :
+        join(distinct(regexExtractAll(lower(inputs.query), '[a-z0-9_]+')).map(t, '"' + t + '"'), ' OR ')
+  # An exact name, or a CLI line cut back to the command that holds it, is put first.
+  - name: names
+    value:
+      list: !cel >-
+        steps.terms.result.wanted.startsWith('telo ') && size(split(steps.terms.result.wanted, ' ')) > 2 ?
+        range(size(split(steps.terms.result.wanted, ' ')) - 1).map(i,
+        join(slice(split(steps.terms.result.wanted, ' '), 0, size(split(steps.terms.result.wanted, ' ')) - i), ' ')) :
+        [steps.terms.result.wanted]
+  - name: hits
+    invoke: { kind: SQLite.Query, connection: !ref index }
+    inputs:
+      sql: |
+        WITH q(telo, names, terms) AS (SELECT ?, ?, ?),
+        named AS (
+          SELECT n.record_id AS id, CAST(j.key AS INTEGER) AS tier
+          FROM q, json_each(q.names) j JOIN names n ON n.telo = q.telo AND n.name = j.value),
+        exact AS (SELECT DISTINCT id FROM named WHERE tier = (SELECT min(tier) FROM named)),
+        matched AS MATERIALIZED (
+          SELECT records_fts.rowid AS id, bm25(records_fts, 8.0, 3.0, 1.0) AS score,
+            snippet(records_fts, 2, '', '', '…', 24) AS excerpt
+          FROM q, records_fts JOIN records r ON r.id = records_fts.rowid AND r.telo = q.telo
+          WHERE records_fts MATCH q.terms),
+        found AS (
+          SELECT r.*, -1000000.0 AS score, r.description AS excerpt FROM exact JOIN records r ON r.id = exact.id
+          UNION ALL
+          SELECT r.*, m.score, m.excerpt FROM matched m JOIN records r ON r.id = m.id
+          WHERE r.id NOT IN (SELECT id FROM exact)),
+        hits AS (
+          SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY url ORDER BY score, id) AS copy FROM found)
+          WHERE copy = 1),
+        sections AS (
+          SELECT id, page_url, page, title, url, part, excerpt,
+            row_number() OVER (PARTITION BY page_url ORDER BY score, id) AS place,
+            min(score) OVER (PARTITION BY page_url) AS best
+          FROM hits WHERE type <> 'kind' OR id IN (SELECT id FROM exact)),
+        pages AS (SELECT DISTINCT page_url, best FROM sections ORDER BY best, page_url LIMIT 5),
+        kinds AS (
+          SELECT id, title, url, description, module, import, score FROM hits
+          WHERE type = 'kind' ORDER BY score, id LIMIT 5)
+        SELECT 'section' AS part, s.page_url, s.page, s.title, s.url, s.excerpt, NULL AS module, NULL AS import,
+          p.best AS score, s.place, s.part AS section_part
+        FROM sections s JOIN pages p ON p.page_url = s.page_url WHERE s.place <= 3
+        UNION ALL
+        SELECT 'kind', '', '', title, url, description, module, import, score, 0, 1 FROM kinds
+        ORDER BY 9, 2, 10, 4
+      bindings:
+        - !cel "steps.edition.result.rows[0].telo"
+        - !cel "json(steps.names.result.list)"
+        - !cel "steps.terms.result.match"
+  - name: results
+    value:
+      pages: !cel >-
+        steps.hits.result.rows.filter(r, r.part == 'section' && r.place == 1).map(p, {
+          'title': p.page,
+          'url': steps.edition.result.rows[0].origin + (p.page_url == '/' && steps.edition.result.rows[0].prefix != '' ?
+            steps.edition.result.rows[0].prefix : steps.edition.result.rows[0].prefix + p.page_url),
+          'sections': steps.hits.result.rows.filter(s, s.part == 'section' && s.page_url == p.page_url).map(s, merge({
+            'title': s.title,
+            'url': steps.edition.result.rows[0].origin + steps.edition.result.rows[0].prefix + s.url,
+            'excerpt': s.excerpt}, s.section_part > 1 ? {'part': s.section_part} : {}))})
+      kinds: !cel >-
+        steps.hits.result.rows.filter(r, r.part == 'kind').map(k, {
+          'title': k.title,
+          'url': steps.edition.result.rows[0].origin + steps.edition.result.rows[0].prefix + k.url,
+          'module': k.module,
+          'import': k.import,
+          'description': k.excerpt})
+outputs:
+  text: !cel >-
+    json(merge(merge({'telo': steps.edition.result.rows[0].telo},
+    inputs.telo == '' || inputs.telo == steps.edition.result.rows[0].telo ? {} :
+    {'note': 'telo ' + inputs.telo + ' is not held here; answered from ' + steps.edition.result.rows[0].telo + '.'}),
+    {'pages': steps.results.result.pages, 'kinds': steps.results.result.kinds}))
+  found: !cel >-
+    flatten(steps.results.result.pages.map(p, [{'url': p.url, 'title': p.title}] + p.sections.map(s,
+    {'url': s.url, 'title': s.title == p.title ? p.title : p.title + ': ' + s.title}))) +
+    steps.results.result.kinds.map(k, {'url': k.url, 'title': k.title})
+---
+# The one read, held by the MCP server and by the assistant.
+kind: Telo.Sequence
+metadata: { name: getDocumentation }
+inputType:
+  kind: Telo.JsonSchema
+  schema:
+    type: object
+    additionalProperties: false
+    required: [url, telo, part]
+    properties: { url: { type: string }, telo: { type: string }, part: { type: integer, minimum: 1 } }
+outputType:
+  kind: Telo.JsonSchema
+  schema:
+    type: object
+    additionalProperties: false
+    required: [ok, text, found]
+    properties:
+      ok: { type: boolean }
+      text: { type: string }
+      found: { type: array, items: !ref Address }
+steps:
+  - name: asked
+    value:
+      path: !cel "trimPrefix(trim(inputs.url), 'https://docs.telo.run')"
+  - name: parts
+    value:
+      path: !cel >-
+        trimSuffix(trimSuffix(split(steps.asked.result.path, '#')[0], '/'), '.md')
+      anchor: !cel >-
+        size(split(steps.asked.result.path, '#')) > 1 ? split(steps.asked.result.path, '#')[1] : ''
+  - name: edition
+    invoke: { kind: SQLite.Query, connection: !ref index }
+    inputs:
+      sql: |
+        SELECT telo, prefix, origin FROM editions, (SELECT ? AS next, ? AS wanted) q
+        WHERE (q.next AND prefix = '/next') OR telo = q.wanted OR current = 1
+        ORDER BY q.next AND prefix = '/next' DESC, telo = q.wanted DESC LIMIT 1
+      bindings:
+        - !cel "steps.parts.result.path == '/next' || steps.parts.result.path.startsWith('/next/') ? 1 : 0"
+        - !cel "inputs.telo"
+  - name: page
+    value:
+      path: !cel >-
+        steps.parts.result.path == '/next' || steps.parts.result.path.startsWith('/next/') ?
+        (steps.parts.result.path == '/next' ? '/' : trimPrefix(steps.parts.result.path, '/next')) :
+        (steps.parts.result.path == '' || steps.parts.result.path == '/index' ? '/' : steps.parts.result.path)
+  - name: moved
+    invoke: { kind: SQLite.Query, connection: !ref index }
+    inputs:
+      sql: |
+        WITH RECURSIVE hop(path, anchor, n) AS (
+          SELECT ?, ?, 0
+          UNION ALL
+          SELECT
+            CASE WHEN t.target LIKE 'http%' THEN t.target
+              WHEN instr(t.target, '#') > 0 THEN substr(t.target, 1, instr(t.target, '#') - 1) ELSE t.target END,
+            CASE WHEN t.target LIKE 'http%' THEN ''
+              WHEN instr(t.target, '#') > 0 THEN substr(t.target, instr(t.target, '#') + 1)
+              WHEN t.source = h.path THEN h.anchor ELSE '' END,
+            h.n + 1
+          FROM hop h JOIN redirects t ON t.source = CASE
+            WHEN h.anchor <> '' AND EXISTS (SELECT 1 FROM redirects x WHERE x.source = h.path || '#' || h.anchor)
+            THEN h.path || '#' || h.anchor ELSE h.path END
+          WHERE h.n < 10)
+        SELECT path, anchor FROM hop ORDER BY n DESC LIMIT 1
+      bindings:
+        - !cel "steps.page.result.path"
+        - !cel "steps.parts.result.anchor"
+  - name: kind
+    invoke: { kind: SQLite.Query, connection: !ref index }
+    inputs:
+      sql: SELECT title, markdown FROM kinds WHERE telo = ? AND url = ? AND anchor = ?
+      bindings:
+        - !cel "steps.edition.result.rows[0].telo"
+        - !cel "steps.moved.result.rows[0].path"
+        - !cel "steps.moved.result.rows[0].anchor"
+  # Where the address begins: one part of one section, and how many parts follow from it.
+  - name: start
+    invoke: { kind: SQLite.Query, connection: !ref index }
+    inputs:
+      sql: |
+        SELECT s.ord, s.level, s.part AS base, s.parts - s.part + 1 AS count
+        FROM anchors a JOIN sections s ON s.telo = a.telo AND s.url = a.url AND s.ord = a.ord AND s.part = a.part
+        WHERE a.telo = ? AND a.url = ? AND a.anchor = ?
+      bindings:
+        - !cel "steps.edition.result.rows[0].telo"
+        - !cel "steps.moved.result.rows[0].path"
+        - !cel "steps.moved.result.rows[0].anchor"
+  # `total` is what the answer weighs up to and including each part: the 32 KiB cut.
+  - name: sections
+    invoke: { kind: SQLite.Query, connection: !ref index }
+    inputs:
+      sql: |
+        WITH q(telo, url, anchor, ord, level, first, count, part) AS (SELECT ?, ?, ?, ?, ?, ?, ?, ?)
+        SELECT s.ord, s.part, s.title, s.address, s.list_part, s.page, s.markdown,
+          length(CAST(s.markdown AS BLOB)) AS bytes,
+          sum(length(CAST(s.markdown AS BLOB)) + 2) OVER (ORDER BY s.ord, s.part) AS total
+        FROM q JOIN sections s ON s.telo = q.telo AND s.url = q.url
+        WHERE q.part <= q.count
+          AND (s.ord > q.ord OR (s.ord = q.ord AND s.part >= q.first + q.part - 1))
+          AND (q.anchor = '' OR s.ord < coalesce((
+            SELECT min(n.ord) FROM sections n
+            WHERE n.telo = q.telo AND n.url = q.url AND n.ord > q.ord AND n.level <= q.level), 1000000000))
+        ORDER BY s.ord, s.part
+      bindings:
+        - !cel "steps.edition.result.rows[0].telo"
+        - !cel "steps.moved.result.rows[0].path"
+        - !cel "steps.moved.result.rows[0].anchor"
+        - !cel "size(steps.start.result.rows) > 0 ? steps.start.result.rows[0].ord : -1"
+        - !cel "size(steps.start.result.rows) > 0 ? steps.start.result.rows[0].level : 0"
+        - !cel "size(steps.start.result.rows) > 0 ? steps.start.result.rows[0].base : 1"
+        - !cel "size(steps.start.result.rows) > 0 ? steps.start.result.rows[0].count : 0"
+        - !cel "inputs.part"
+  - name: shown
+    value:
+      base: !cel "steps.edition.result.rows[0].origin + steps.edition.result.rows[0].prefix"
+      address: !cel >-
+        steps.edition.result.rows[0].origin + steps.edition.result.rows[0].prefix +
+        steps.moved.result.rows[0].path + (steps.moved.result.rows[0].anchor == '' ? '' : '#' + steps.moved.result.rows[0].anchor)
+      note: !cel >-
+        inputs.telo == '' || inputs.telo == steps.edition.result.rows[0].telo || steps.edition.result.rows[0].prefix != '' ? '' :
+        'telo ' + inputs.telo + ' is not held here; answered from ' + steps.edition.result.rows[0].telo + '.\n'
+      included: !cel "steps.sections.result.rows.filter(r, r.total <= 32768)"
+      # How many parts the address has; 0 when nothing is there.
+      parts: !cel >-
+        size(steps.kind.result.rows) > 0 ? 1 :
+        size(steps.start.result.rows) > 0 ? int(steps.start.result.rows[0].count) : 0
+  - name: left
+    value:
+      rows: !cel >-
+        steps.sections.result.rows.filter(r, !steps.shown.result.included.exists(i, i.ord == r.ord && i.part == r.part))
+outputs:
+  ok: !cel "steps.shown.result.parts >= inputs.part"
+  text: !cel >-
+    steps.shown.result.parts > 0 && steps.shown.result.parts < inputs.part ?
+    steps.shown.result.address + ' has ' + string(steps.shown.result.parts) +
+    (steps.shown.result.parts == 1 ? ' part' : ' parts') + '; there is no part ' + string(inputs.part) + '.' :
+    size(steps.kind.result.rows) > 0 ?
+    'Documentation of telo ' + steps.edition.result.rows[0].telo + '. ' + steps.shown.result.address + '\n' +
+    steps.shown.result.note + steps.kind.result.rows[0].markdown :
+    size(steps.sections.result.rows) > 0 ?
+    'Documentation of telo ' + steps.edition.result.rows[0].telo + '. ' + steps.shown.result.address +
+    (inputs.part > 1 ? ' (part ' + string(inputs.part) + ')' : '') + '\n' +
+    steps.shown.result.note +
+    join(steps.shown.result.included.map(r, r.markdown), '\n\n') +
+    (steps.moved.result.rows[0].anchor == '' && size(steps.shown.result.included.filter(r, r.title != null && r.list_part == 1)) > 0 ?
+    '\n\nSections of this page:\n' + join(steps.shown.result.included.filter(r, r.title != null && r.list_part == 1).map(r,
+    steps.shown.result.base + r.address + '  ' + r.title), '\n') : '') +
+    (size(steps.left.result.rows) > 0 ? '\n\nNot included:\n' + join(steps.left.result.rows.map(r,
+    (r.list_part > 1 ? 'url: ' + steps.shown.result.base + r.address + ', part: ' + string(r.list_part) :
+    steps.shown.result.base + r.address) + '  ' + (r.title == null ? r.page : r.title) +
+    ' (' + string((int(r.bytes) + 512) / 1024) + ' KB)'), '\n') : '') :
+    steps.moved.result.rows[0].path.startsWith('http') ?
+    steps.page.result.path + ' moved to ' + steps.moved.result.rows[0].path + ', outside the documentation.' :
+    'Nothing in the documentation at ' + steps.asked.result.path + '. Find it with search_documentation.'
+  found: !cel >-
+    steps.shown.result.parts < inputs.part ? [] :
+    size(steps.kind.result.rows) > 0 ?
+    [{'url': steps.shown.result.address, 'title': steps.kind.result.rows[0].title}] :
+    [{'url': steps.shown.result.address, 'title': steps.moved.result.rows[0].anchor == '' ?
+    steps.sections.result.rows[0].page : steps.sections.result.rows[0].page + ': ' +
+    (steps.sections.result.rows[0].title == null ? steps.moved.result.rows[0].anchor : steps.sections.result.rows[0].title)}] +
+    steps.shown.result.included.filter(r, r.title != null && r.list_part == 1).map(r,
+    {'url': steps.shown.result.base + r.address, 'title': r.page + ': ' + r.title})
+---
+# The `telo check` behind every manifest an answer shows. `sh` only finds node: `env -i` then clears
+# the environment before anything runs, so the check never sees the provider key.
+kind: Telo.Sequence
+metadata: { name: checkManifest }
+inputType:
+  kind: Telo.JsonSchema
+  schema:
+    type: object
+    additionalProperties: false
+    required: [manifest, telo]
+    properties: { manifest: { type: string }, telo: { type: string } }
+outputType:
+  kind: Telo.JsonSchema
+  schema:
+    type: object
+    additionalProperties: false
+    required: [passed, codes, diagnostics, manifest, telo]
+    properties:
+      passed: { type: boolean }
+      codes: { type: array, items: { type: string } }
+      diagnostics:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties: { code: { type: string }, line: { type: integer }, message: { type: string } }
+      manifest: { type: string }
+      telo: { type: string }
+steps:
+  - name: edition
+    invoke: { kind: SQLite.Query, connection: !ref index }
+    inputs:
+      sql: SELECT telo FROM editions WHERE telo = ? OR current = 1 ORDER BY telo = ? DESC LIMIT 1
+      bindings: [!cel "inputs.telo", !cel "inputs.telo"]
+  # One check at a time, server-wide: a second one is answered as not checked. A check's memory is
+  # what the chart's limit is sized for.
+  - name: run
+    invoke:
+      kind: Lease.Critical
+      store: { kind: KvStoreMemory.Store }
+      ttl: 90s
+      invoke: { kind: Shell.Command, host: { kind: Shell.LocalHost } }
+    inputs:
+      key: check
+      inputs:
+        args:
+          - /bin/sh
+          - -c
+          - exec /usr/bin/env -i "$(command -v node)" "$@"
+          - sh
+          - !module-path check/check-manifest.mjs
+          - --data
+          - !cel "string(variables.dataDir)"
+          - --telo
+          - !cel "steps.edition.result.rows[0].telo"
+        stdin: !cel "inputs.manifest"
+        timeoutMs: 60000
+  - name: failed
+    if: !cel "steps.run.result.acquired && steps.run.result.result.exitCode != 0"
+    then:
+      - name: report
+        invoke: !ref Log.emit
+        inputs:
+          level: error
+          message: the manifest check failed
+          attributes: { exitCode: !cel "steps.run.result.result.exitCode", stderr: !cel "steps.run.result.result.stderr" }
+      - name: refuse
+        throw: { code: ERR_MANIFEST_CHECK_FAILED, message: The manifest check could not be run. }
+  - name: verdict
+    value: !cel >-
+      steps.run.result.acquired ? parseJson(steps.run.result.result.stdout) :
+      {'passed': false, 'codes': ['MANIFEST_NOT_CHECKED'], 'diagnostics': [{'code': 'MANIFEST_NOT_CHECKED',
+      'message': 'The server is checking another manifest. Call show_manifest again.'}]}
+outputs:
+  passed: !cel "steps.verdict.result.passed"
+  codes: !cel "steps.verdict.result.codes"
+  diagnostics: !cel "steps.verdict.result.diagnostics"
+  manifest: !cel "inputs.manifest"
+  telo: !cel "steps.edition.result.rows[0].telo"
+---
+# The day's question count, and the mark that it is spent. A store of its own: no number of
+# addresses can push either out of it.
+kind: CacheMemory.Store
+metadata: { name: day }
+---
+kind: Telo.Sequence
+metadata: { name: answer }
+inputType:
+  kind: Telo.JsonSchema
+  schema:
+    type: object
+    additionalProperties: false
+    required: [question, history, page, telo, ip]
+    properties:
+      question: { type: string }
+      history:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [role, content]
+          properties: { role: { type: string, enum: [user, assistant] }, content: { type: string } }
+      page: { type: string }
+      telo: { type: string }
+      ip: { type: string }
+outputType:
+  kind: Telo.JsonSchema
+  schema:
+    type: object
+    required: [output]
+    properties: { output: { x-telo-type: Telo.Stream } }
+steps:
+  # A spent day is answered before an address is counted, so it costs no memory.
+  - name: marker
+    invoke: { kind: CacheMemory.Lookup, store: !ref day }
+    inputs: { key: spent }
+  - name: stillSpent
+    if: !cel "steps.marker.result.state != 'miss' && int(dyn(steps.marker.result.age)) < int(steps.marker.result.value) * 1000"
+    then:
+      - name: refused
+        throw:
+          code: ERR_ASSISTANT_UNAVAILABLE
+          message: The day's questions are used up.
+          data: { retryAfter: !cel "int(steps.marker.result.value) - int(dyn(steps.marker.result.age)) / 1000" }
+  # An IPv6 client holds a whole /64, so that is what is counted; a mapped IPv4 address is itself.
+  - name: client
+    value:
+      ip: !cel "lower(inputs.ip)"
+  - name: groups
+    value:
+      head: !cel "split(split(steps.client.result.ip, '::')[0], ':').filter(g, g != '')"
+      tail: !cel >-
+        size(split(steps.client.result.ip, '::')) > 1 ?
+        split(split(steps.client.result.ip, '::')[1], ':').filter(g, g != '') : []
+  - name: counted
+    value:
+      key: !cel >-
+        !steps.client.result.ip.contains(':') ? steps.client.result.ip :
+        steps.client.result.ip.contains('.') ?
+        split(steps.client.result.ip, ':')[size(split(steps.client.result.ip, ':')) - 1] :
+        join(slice(steps.groups.result.head +
+        range(8 - size(steps.groups.result.head) - size(steps.groups.result.tail)).map(i, '0') +
+        steps.groups.result.tail, 0, 4).map(g, regexReplace(g, '^0+([0-9a-f])', '$1')), ':') + '::/64'
+  - name: address
+    invoke: { kind: RateLimit.Guard, store: { kind: CacheMemory.Store }, limit: 50, window: 24h }
+    inputs: { key: !cel "steps.counted.result.key" }
+  - name: throttled
+    if: !cel "!steps.address.result.allowed"
+    then:
+      - name: tooMany
+        throw:
+          code: ERR_QUESTIONS_THROTTLED
+          message: The address has asked its questions for the day.
+          data: { retryAfter: !cel "steps.address.result.retryAfter" }
+  - name: everyone
+    invoke: { kind: RateLimit.Guard, store: !ref day, limit: 500, window: 24h }
+    inputs: { key: everyone }
+  - name: spent
+    if: !cel "!steps.everyone.result.allowed"
+    then:
+      - name: mark
+        invoke: { kind: CacheMemory.Entry, store: !ref day, ttl: 24h }
+        inputs: { key: spent, value: !cel "steps.everyone.result.retryAfter" }
+      - name: unavailable
+        throw:
+          code: ERR_ASSISTANT_UNAVAILABLE
+          message: The day's questions are used up.
+          data: { retryAfter: !cel "steps.everyone.result.retryAfter" }
+  - name: edition
+    invoke: { kind: SQLite.Query, connection: !ref index }
+    inputs:
+      sql: SELECT telo FROM editions WHERE telo = ? OR current = 1 ORDER BY telo = ? DESC LIMIT 1
+      bindings: [!cel "inputs.telo", !cel "inputs.telo"]
+  - name: held
+    value:
+      telo: !cel "steps.edition.result.rows[0].telo"
+  # The note goes ahead of the model's words when the reader's version is not the one answered from.
+  - name: agent
+    invoke:
+      kind: Stream.Concat
+      sources:
+        - invoke: { kind: Stream.Of }
+          inputs: { items: !cel "context.note" }
+        - invoke:
+            kind: Ai.AgentStream
+            # Six model calls at most: the sixth may not use a tool, so it always answers.
+            maxSteps: 5
+            onMaxSteps: conclude
+            maxParallelTools: 1
+            maxToolResultBytes: 60000
+            model:
+              kind: Anthropic.MessagesModelStream
+              model: claude-sonnet-5-6
+              maxTokens: 8000
+              request:
+                kind: HttpClient.Request
+                client:
+                  kind: Anthropic.Client
+                  baseUrl: !cel "variables.modelEndpoint"
+                  timeout: 120000
+                  credential: { kind: HttpClient.ApiKeyHeader, header: x-api-key, key: !cel "secrets.anthropicApiKey" }
+            toolProviders:
+              - provider:
+                  kind: Ai.Tools
+                  contextType:
+                    kind: Telo.JsonSchema
+                    schema:
+                      type: object
+                      additionalProperties: false
+                      required: [telo, page]
+                      properties: { telo: { type: string }, page: { type: string } }
+                  tools:
+                    - tool: !ref searchDocumentation
+                      name: search_documentation
+                      description: !include-text descriptions/search-documentation.md
+                      parameters:
+                        type: object
+                        additionalProperties: false
+                        required: [query]
+                        properties: { query: { type: string, description: "Words, or an exact code, command or kind name." } }
+                      inputs: { query: !cel "arguments.query", telo: !cel "context.telo" }
+                      result: !cel "result.text"
+                    - tool: !ref getDocumentation
+                      name: get_documentation
+                      description: !include-text descriptions/get-documentation.md
+                      parameters:
+                        type: object
+                        additionalProperties: false
+                        required: [url]
+                        properties:
+                          url: { type: string, description: "An address of the documentation." }
+                          part: { type: integer, minimum: 1, description: "Which part of an oversized section, from 1." }
+                      inputs: { url: !cel "arguments.url", telo: !cel "context.telo", part: !cel "has(arguments.part) ? int(arguments.part) : 1" }
+                      result: !cel "result.text"
+                    - tool:
+                        kind: Telo.Value
+                        inputType:
+                          kind: Telo.JsonSchema
+                          schema: { type: object, additionalProperties: false, required: [urls], properties: { urls: { type: array, items: { type: string } } } }
+                        outputType:
+                          kind: Telo.JsonSchema
+                          schema: { type: object, additionalProperties: false, required: [urls], properties: { urls: { type: array, items: { type: string } } } }
+                        value: { urls: !cel "inputs.urls" }
+                      name: name_sources
+                      description: >-
+                        Names the sections your answer rests on, by addresses your searches and reads returned. Call it
+                        once, before writing the answer; they are shown as its links. Name none when the documentation
+                        does not cover the question.
+                      parameters:
+                        type: object
+                        additionalProperties: false
+                        required: [urls]
+                        properties: { urls: { type: array, items: { type: string }, maxItems: 8 } }
+                      result: Noted.
+                    - tool: !ref checkManifest
+                      name: show_manifest
+                      description: >-
+                        The only way to show a manifest. Runs `telo check` on it and, when it passes, puts it into your
+                        answer at this point. Copy every import line exactly, integrity pin included, from the kind's
+                        page. When it fails you get the diagnostics; correct the manifest and call again.
+                      parameters:
+                        type: object
+                        additionalProperties: false
+                        required: [manifest]
+                        properties: { manifest: { type: string, description: "A whole telo.yaml, its Application or Library document first." } }
+                      inputs: { manifest: !cel "arguments.manifest", telo: !cel "context.telo" }
+                      result: !cel "result.passed ? 'It passed telo check and is shown to the reader here. Do not repeat it.' : json(result.diagnostics)"
+            system:
+              - type: text
+                cacheBreakpoint: true
+                text: |
+                  You answer questions about Telo for a reader of its documentation, docs.telo.run.
+
+                  Answer only from what your tools return. Search before you answer, and read the pages that
+                  matter with get_documentation. When the documentation does not cover the question, say so
+                  plainly and name no sources. Do not guess kinds, fields, flags or diagnostic codes.
+
+                  You have five rounds of tool calls; call several tools in one round when you can. Do not write
+                  text before your answer: no "let me search". Before the answer, call name_sources once with the
+                  addresses of the sections the answer rests on, as your tools returned them.
+
+                  A manifest reaches the reader only through show_manifest, at the point of the answer where you
+                  call it. Never write YAML or manifest text yourself, fenced or not; a fenced block in your answer
+                  may only be `bash`, `console` or `json`. Take each import line from the kind's page, pin
+                  included.
+
+                  When the reader asks about a manifest on the page, read the page's address with
+                  get_documentation before answering.
+
+                  Keep the answer short: lead with what the reader asked, then what they need to do it.
+          inputs: { messages: !cel "context.messages", context: !cel "context.reader" }
+    inputs:
+      context:
+        note: !cel >-
+          inputs.telo == steps.held.result.telo ? [] : [{'type': 'note', 'delta': 'This answer uses the documentation of telo ' +
+          steps.held.result.telo + '; telo ' + inputs.telo + ' is not held here.\n\n'}]
+        messages: !cel >-
+          inputs.history + [{'role': 'user', 'content':
+          '(I am reading the page ' + inputs.page + ' of the documentation of telo ' + steps.held.result.telo + '.)\n\n' + inputs.question}]
+        reader: { telo: !cel "steps.held.result.telo", page: !cel "inputs.page" }
+  # What the answer has to remember: the addresses returned and named, and the last manifest's codes.
+  - name: state
+    invoke:
+      kind: Stream.Scan
+      initial: !cel "{'out': [], 'returned': [], 'named': [], 'codes': [], 'said': false, 'pause': false}"
+      accumulate: !cel >-
+        item.type == 'note' ? merge(acc, {'out': [{'event': 'text-delta', 'data': {'text': item.delta}}]}) :
+        item.type == 'text-delta' ? merge(acc, {'out': [{'event': 'text-delta', 'data': {'text': (acc.pause ? '\n\n' : '') + item.delta}}], 'said': true, 'pause': false}) :
+        item.type == 'step-finish' ? merge(acc, {'out': [], 'pause': acc.said}) :
+        item.type == 'finish' && item.finishReason != 'stop' ? merge(acc, {'out':
+          [{'event': 'failed', 'data': {'code': 'ERR_MODEL_STOPPED', 'reason': item.finishReason}}]}) :
+        item.type == 'finish' ? merge(acc, {'out':
+          (size(acc.codes) > 0 ? [{'event': 'manifest-withheld', 'data': {'codes': acc.codes}}] : []) +
+          [{'event': 'sources', 'data': {'sources': distinct(acc.named).filter(u, acc.returned.exists(r, r.url == u)).map(u,
+          {'title': acc.returned.filter(r, r.url == u)[0].title, 'url': u})}}, {'event': 'done', 'data': {}}]}) :
+        item.type != 'tool-result' ? merge(acc, {'out': []}) :
+        item.toolResult.name == 'show_manifest' ?
+          (!has(item.toolResult.output) ? merge(acc, {'out': [], 'codes': ['MANIFEST_NOT_CHECKED']}) :
+          item.toolResult.output.passed ? merge(acc, {'out': [{'event': 'manifest', 'data': {'manifest': item.toolResult.output.manifest, 'telo': item.toolResult.output.telo}}], 'codes': [], 'said': true, 'pause': true}) :
+          merge(acc, {'out': [], 'codes': item.toolResult.output.codes})) :
+        !has(item.toolResult.output) ? merge(acc, {'out': []}) :
+        item.toolResult.name == 'name_sources' ? merge(acc, {'out': [], 'named': acc.named + item.toolResult.output.urls.map(u,
+          u.startsWith('/') ? 'https://docs.telo.run' + u : u)}) :
+        merge(acc, {'out': [], 'returned': acc.returned + item.toolResult.output.found})
+      emit: !cel "acc.out"
+    inputs: { input: !cel "steps.agent.result.output" }
+  - name: frames
+    invoke: { kind: Stream.FlatMap, values: !cel "item" }
+    inputs: { input: !cel "steps.state.result.output" }
+  # A failure after the stream began is one error event; the provider's text never leaves.
+  - name: recovered
+    invoke:
+      kind: Stream.Recover
+      value: { event: failed, data: { code: !cel "error.code" } }
+    inputs: { input: !cel "steps.frames.result.output" }
+  # Codes and addresses are logged, never a question; Stream.Recover logs the failure itself.
+  - name: logged
+    invoke:
+      kind: Stream.Tap
+      invoke: !ref Log.emit
+      when: !cel "item.event in ['sources', 'manifest-withheld', 'failed']"
+      inputs:
+        level: info
+        message: !cel "'answer ' + item.event"
+        attributes: !cel "item.data"
+    inputs: { input: !cel "steps.recovered.result.output" }
+  - name: wire
+    invoke:
+      kind: Stream.Map
+      value: !cel >-
+        item.event == 'failed' ? {'event': 'error', 'data': {'code': 'ERR_ASSISTANT_UNAVAILABLE', 'detail': 'The assistant is unavailable. Search still works.'}} : item
+    inputs: { input: !cel "steps.logged.result.output" }
+outputs:
+  output: !cel "steps.wire.result.output"
+---
+kind: Http.Api
+metadata: { name: answers }
+routes:
+  - request:
+      path: /answers
+      method: POST
+      schema:
+        # A browser sends its page's origin: only the documentation's own pages may ask, so no other
+        # site can use up the day's questions. A request with no Origin is not a browser's.
+        headers: { type: object, properties: { origin: { type: string, const: "https://docs.telo.run" } } }
+        body:
+          type: object
+          additionalProperties: false
+          required: [question, history, page, telo]
+          properties:
+            question: { type: string, minLength: 1, maxLength: 2000 }
+            history:
+              type: array
+              maxItems: 10
+              items:
+                type: object
+                additionalProperties: false
+                required: [role, content]
+                properties: { role: { type: string, enum: [user, assistant] }, content: { type: string, minLength: 1 } }
+            page: { type: string, maxLength: 512, pattern: "^/[A-Za-z0-9/_.-]*(#[^#\\s]+)?$" }
+            telo: { type: string, maxLength: 64, pattern: "^[0-9A-Za-z.+-]+$" }
+    maxBodyBytes: 32768
+    handler: !ref answer
+    inputs:
+      question: !cel "request.body.question"
+      history: !cel "request.body.history"
+      page: !cel "request.body.page"
+      telo: !cel "request.body.telo"
+      ip: !cel "request.ip"
+    returns:
+      - status: 200
+        mode: stream
+        headers: { Cache-Control: no-cache }
+        content: { text/event-stream: { encoder: { kind: Sse.Encoder } } }
+    catches:
+      - when: !cel "error.code == 'ERR_QUESTIONS_THROTTLED'"
+        status: 429
+        headers: { Retry-After: !cel "string(error.data.retryAfter)" }
+        content:
+          application/problem+json:
+            body: { type: about:blank, title: Too Many Requests, status: 429, detail: You have asked 50 questions in the last 24 hours. Search still works., code: ERR_QUESTIONS_THROTTLED }
+      - when: !cel "error.code == 'ERR_ASSISTANT_UNAVAILABLE'"
+        status: 503
+        headers: { Retry-After: !cel "string(error.data.retryAfter)" }
+        content:
+          application/problem+json:
+            body: { type: about:blank, title: Service Unavailable, status: 503, detail: The assistant is unavailable. Search still works., code: ERR_ASSISTANT_UNAVAILABLE }
+      - status: 503
+        content:
+          application/problem+json:
+            body: { type: about:blank, title: Service Unavailable, status: 503, detail: The assistant is unavailable. Search still works., code: ERR_ASSISTANT_UNAVAILABLE }
+---
+# One server for both hosts: POST /answers, and MCP at the root.
+kind: Http.Server
+metadata: { name: server }
+listen: { port: !cel "ports.http" }
+trustProxy: !cel "variables.trustedProxyHops"
+cors: { origin: "*" }
+mounts:
+  - { path: /, mount: !ref answers }
+  - path: /
+    mount:
+      kind: Mcp.HttpEndpoint
+      serverInfo: { name: telo-docs, version: !cel "module.version" }
+      instructions: >-
+        Before writing the first file, call `get_documentation` for every page its description names for
+        the work. New to Telo: start with `/learn/first-http-api`. Find anything else with
+        `search_documentation`; for modules published by others see `/build/coding-agents`.
+      tools:
+        - kind: Mcp.Tools
+          entries:
+            - name: search_documentation
+              description: !include-text descriptions/search-documentation.md
+              argumentsSchema:
+                type: object
+                additionalProperties: false
+                required: [query]
+                properties:
+                  query: { type: string, maxLength: 500, description: "Words, or an exact code, command or kind name." }
+                  telo: { type: string, maxLength: 64, description: "The telo version in use, such as 0.150.0." }
+              handler: !ref searchDocumentation
+              inputs:
+                query: !cel "request.arguments.query"
+                telo: !cel "has(request.arguments.telo) ? request.arguments.telo : ''"
+              result:
+                content: [{ type: text, text: !cel "result.text" }]
+            - name: get_documentation
+              description: !include-text descriptions/get-documentation.md
+              argumentsSchema:
+                type: object
+                additionalProperties: false
+                required: [url]
+                properties:
+                  url: { type: string, maxLength: 512, description: "An address of the documentation." }
+                  part: { type: integer, minimum: 1, description: "Which part of an oversized section, from 1." }
+              handler: !ref getDocumentation
+              inputs:
+                url: !cel "request.arguments.url"
+                telo: ""
+                part: !cel "has(request.arguments.part) ? int(request.arguments.part) : 1"
+              result:
+                content: [{ type: text, text: !cel "result.text" }]
+                isError: !cel "!result.ok"

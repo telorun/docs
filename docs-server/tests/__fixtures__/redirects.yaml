@@ -1,0 +1,3 @@
+/learn/logging: /build/logging
+/learn/old-logging: /learn/logging
+/learn/moved-out: https://github.com/telorun/telo/blob/main/docs/guides/untrusted-input.md
