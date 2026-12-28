@@ -543,7 +543,8 @@ export async function buildSite(options: {
       view: "home",
       head: {
         ...head("/", "Documentation", home.HOME_DESCRIPTION, null),
-        ogTitle: "Telo documentation",
+        title: "Telo documentation: APIs, screens and workflows",
+        ogTitle: "Telo documentation: APIs, screens and workflows",
         ogType: "website",
       },
       chrome: chrome("/", nav.tabs[0]?.label ?? null),
