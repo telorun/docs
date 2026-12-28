@@ -70,6 +70,8 @@ export interface NavigationProblem {
   /** The entry's address, where the problem is shown. */
   address: string;
   message: string;
+  /** Reported, without failing the build. */
+  warning?: true;
 }
 
 export interface EditionNavigation {
@@ -78,18 +80,22 @@ export interface EditionNavigation {
   byAddress: Map<string, PageEntry>;
   /** `<source>:<file>` to address. */
   byPage: Map<string, string>;
+  /** `<source>:<file>` of a path this edition lacks, to the address another path of it has here. */
+  moved: Map<string, string>;
 }
 
 export const pageKey = (source: SourceName, file: string) => `${source}:${file}`;
 
 /**
- * Resolves the navigation for each edition. An address may be listed twice while a candidate moves
- * its page: each edition shows the path it has.
+ * Resolves the navigation for each edition. An address may be listed twice while a release moves
+ * its page: each edition shows the path it has. A listed page that no edition has is an error, or,
+ * where a redirect takes its address, a warning.
  */
 export function resolveNavigation(
   navigation: NavigationTab[],
   editions: ((source: SourceName, file: string) => boolean)[],
   releases: string,
+  redirected: ReadonlySet<string> = new Set(),
 ): { editions: EditionNavigation[]; problems: NavigationProblem[] } {
   const problems: NavigationProblem[] = [];
   const entries = navigation.flatMap((tab) => tab.groups.flatMap((group) => group.pages));
@@ -109,8 +115,14 @@ export function resolveNavigation(
   for (const entry of entries) {
     if (!editions.some((has) => has(entry.source, entry.file))) {
       const shadowed = listedAt.get(entry.address)!.some((o) => editions.some((has) => has(o.source, o.file)));
-      if (!shadowed) {
-        problems.push({ line: entry.line, address: entry.address, message: `${pageKey(entry.source, entry.file)} is in ${releases}` });
+      if (shadowed) continue;
+      const at = { line: entry.line, address: entry.address };
+      const page = pageKey(entry.source, entry.file);
+      if (redirected.has(entry.address)) {
+        const message = `${page} is in no release this site is built from, and redirects.yaml takes ${entry.address}: drop this line`;
+        problems.push({ ...at, message, warning: true });
+      } else {
+        problems.push({ ...at, message: `${page} is in ${releases}` });
       }
     }
   }
@@ -122,7 +134,9 @@ export function resolveNavigation(
         problems.push({ line: present[1].line, address, message: `${address} is listed twice` });
       }
       if (present[0]) byAddress.set(address, present[0]);
-      else if (!listed.some((e) => editions.some((other) => other(e.source, e.file)))) byAddress.set(address, listed[0]);
+      else if (!redirected.has(address) && !listed.some((e) => editions.some((other) => other(e.source, e.file)))) {
+        byAddress.set(address, listed[0]);
+      }
     }
     const tabs = navigation.map((tab) => ({
       label: tab.label,
@@ -131,7 +145,12 @@ export function resolveNavigation(
         .filter((group) => group.pages.length > 0),
     }));
     const byPage = new Map([...byAddress.values()].map((e) => [pageKey(e.source, e.file), e.address]));
-    return { tabs: tabs.filter((tab) => tab.groups.length > 0), byAddress, byPage };
+    const moved = new Map(
+      entries
+        .filter((e) => byAddress.has(e.address) && !has(e.source, e.file))
+        .map((e) => [pageKey(e.source, e.file), e.address]),
+    );
+    return { tabs: tabs.filter((tab) => tab.groups.length > 0), byAddress, byPage, moved };
   });
   const seen = new Set<string>();
   return {

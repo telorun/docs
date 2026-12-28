@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
-const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", "target", "build"]);
+const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", "target"]);
 
 export interface SourceTree {
   directory: string;
@@ -29,11 +29,15 @@ export function isCheckout(directory: string): boolean {
   return existsSync(path.join(directory, ".git"));
 }
 
+/** For a directory git does not describe. `build` is a package's output only beside its manifest. */
 function walk(root: string, relative: string, into: string[]): void {
-  for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true })) {
+  const entries = readdirSync(path.join(root, relative), { withFileTypes: true });
+  const isPackage = entries.some((entry) => entry.name === "package.json");
+  for (const entry of entries) {
     const file = relative ? `${relative}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
-      if (!entry.name.startsWith(".") && !SKIPPED_DIRECTORIES.has(entry.name)) walk(root, file, into);
+      const skipped = SKIPPED_DIRECTORIES.has(entry.name) || (isPackage && entry.name === "build");
+      if (!entry.name.startsWith(".") && !skipped) walk(root, file, into);
     } else if (entry.isFile()) {
       into.push(file);
     }

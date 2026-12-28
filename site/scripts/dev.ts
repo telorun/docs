@@ -15,6 +15,7 @@ import { readPins, selectSources, SOURCE_NAMES, SOURCE_REPOSITORIES } from "../c
 import { portOption, repositoryRoot, siteDirectory, sourceOverrides, workingDirectory } from "./cli-options.ts";
 import { answersProxy } from "./dev-answers.ts";
 import { loopbackOnly } from "./dev-host-guard.ts";
+import { redirects } from "./dev-redirects.ts";
 import { createDevSearch } from "./dev-search.ts";
 import { staticFiles } from "./dev-static-files.ts";
 import { problemLine } from "./problem-lines.ts";
@@ -153,6 +154,7 @@ const server = await createServer({
         vite.middlewares.use(loopbackOnly);
         const ask = askServer(process.env.ASK_URL);
         if (ask !== null) vite.middlewares.use(answersProxy(ask, (line) => console.log(line)));
+        vite.middlewares.use(redirects(dataDirectory));
         vite.middlewares.use(staticFiles({ clientDirectory, dataDirectory, search }));
       },
     },

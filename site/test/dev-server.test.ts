@@ -7,6 +7,7 @@ import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 
 import { loopbackOnly } from "../scripts/dev-host-guard.ts";
+import { redirects } from "../scripts/dev-redirects.ts";
 import { createDevSearch } from "../scripts/dev-search.ts";
 import { staticFiles } from "../scripts/dev-static-files.ts";
 
@@ -72,4 +73,27 @@ test("the preview answers only under a loopback name", async (t) => {
 
   for (const name of ["localhost", "127.0.0.1", "[::1]"]) assert.equal(await status(`${name}:${port}`), 200);
   for (const name of ["rebound.example", "localhost.rebound.example"]) assert.equal(await status(`${name}:${port}`), 403);
+});
+
+test("the preview answers the current edition's redirects with the build's status", async (t) => {
+  const data = mkdtempSync(path.join(tmpdir(), "docs-dev-"));
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  mkdirSync(path.join(data, "static"));
+  writeFileSync(path.join(data, "static", "_redirects"), "/old /new#part 301\n/next/old /next/new 301\n");
+  const serve = redirects(data);
+  const server = createServer((incoming, response) =>
+    serve(incoming, response, () => {
+      response.statusCode = 404;
+      response.end();
+    }),
+  );
+  t.after(() => server.close());
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  const get = async (address: string) => {
+    const response = await fetch(`http://127.0.0.1:${port}${address}`, { redirect: "manual" });
+    return [response.status, response.headers.get("location")];
+  };
+  assert.deepEqual(await get("/old?q=1"), [301, "/new?q=1#part"]);
+  assert.deepEqual(await get("/next/old"), [404, null]);
 });

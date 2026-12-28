@@ -1,3 +1,9 @@
 /learn/logging: /build/logging
 /learn/old-logging: /learn/logging
 /learn/moved-out: https://github.com/telorun/telo/blob/main/docs/guides/untrusted-input.md
+# The index holds both pages, so neither of these two lines applies.
+/build/testing: /build/logging
+/build/testing#gone: /learn/logging
+/learn/getting-started#your-first-manifest: /build/logging
+# A page of the candidate alone: the line applies in the current version only.
+/build/candidate: /build/logging

@@ -354,6 +354,13 @@ function renderEntry(build: Build, entry: ExampleEntry): string {
   return lines.join("\n");
 }
 
+/** A committed index names `main` in its raw and Studio URLs: it cannot know its release's tag. */
+export function atReleaseTag(text: string, tag: string): string {
+  return text
+    .replaceAll("/refs/heads/main/examples/", `/refs/tags/${tag}/examples/`)
+    .replaceAll("%2Frefs%2Fheads%2Fmain%2Fexamples%2F", `%2Frefs%2Ftags%2F${encodeURIComponent(tag)}%2Fexamples%2F`);
+}
+
 export function renderExamplesIndex(options: {
   tree: SourceTree;
   analyzer: Analyzer;

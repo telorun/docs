@@ -161,6 +161,12 @@ steps:
       url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
       responseType: text
       body: { jsonrpc: "2.0", id: 13, method: tools/call, params: { name: get_documentation, arguments: { url: "/learn/old-logging" } } }
+  - name: movedHeading
+    invoke: !ref mcpRequest
+    inputs:
+      url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/"
+      responseType: text
+      body: { jsonrpc: "2.0", id: 18, method: tools/call, params: { name: get_documentation, arguments: { url: "/build/testing#gone" } } }
   - name: movedOut
     invoke: !ref mcpRequest
     inputs:
@@ -186,6 +192,7 @@ steps:
       kindPage: !cel "string(parseJson(trimPrefix(split(steps.kindPage.result.body, '\\n')[1], 'data: ')).result.content[0].text)"
       moduleRow: !cel "string(parseJson(trimPrefix(split(steps.moduleRow.result.body, '\\n')[1], 'data: ')).result.content[0].text)"
       moved: !cel "string(parseJson(trimPrefix(split(steps.moved.result.body, '\\n')[1], 'data: ')).result.content[0].text)"
+      movedHeading: !cel "string(parseJson(trimPrefix(split(steps.movedHeading.result.body, '\\n')[1], 'data: ')).result.content[0].text)"
       movedOut: !cel "parseJson(trimPrefix(split(steps.movedOut.result.body, '\\n')[1], 'data: ')).result"
       large: !cel "string(parseJson(trimPrefix(split(steps.large.result.body, '\\n')[1], 'data: ')).result.content[0].text)"
       unknown: !cel "parseJson(trimPrefix(split(steps.unknown.result.body, '\\n')[1], 'data: ')).result"
@@ -199,6 +206,7 @@ steps:
         kind: !cel "steps.read.result.kindPage.contains('encoding') && steps.read.result.kindPage.matches('imports: [{] Console: oci://ghcr.io/telorun/console@0[.]21[.]0#sha256-[A-Za-z0-9_-]{43} [}]')"
         moduleRow: !cel "steps.read.result.moduleRow.contains('| console |') && !steps.read.result.moduleRow.contains('console-extra')"
         redirected: !cel "steps.read.result.moved.contains('https://docs.telo.run/build/logging\\n') && steps.read.result.moved.contains('# Logging')"
+        movedHeading: !cel "steps.read.result.movedHeading.contains('https://docs.telo.run/build/logging\\n')"
         movedOut: !cel "steps.read.result.movedOut.content[0].text"
         cut: !cel "steps.read.result.large.contains('## Alpha') && !steps.read.result.large.contains('A long line about gamma') && steps.read.result.large.matches('Not included:\\nhttps://docs.telo.run/reference/large#gamma  Gamma [(][0-9]+ KB[)]')"
         under32KiB: !cel "size(steps.read.result.large) < 34000"
@@ -210,6 +218,7 @@ steps:
         kind: true
         moduleRow: true
         redirected: true
+        movedHeading: true
         movedOut: /learn/moved-out moved to https://github.com/telorun/telo/blob/main/docs/guides/untrusted-input.md, outside the documentation.
         cut: true
         under32KiB: true
@@ -251,6 +260,9 @@ steps:
   - name: candidatePage
     invoke: !ref call
     inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: get_documentation, arguments: { url: "https://docs.telo.run/next/build/candidate" } }
+  - name: candidateLacking
+    invoke: !ref call
+    inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: get_documentation, arguments: { url: "/build/candidate" } }
   - name: candidateMoved
     invoke: !ref call
     inputs: { url: !interpolate "http://127.0.0.1:${{ resources.app.status.ports.http }}/", name: get_documentation, arguments: { url: "/next/learn/old-logging" } }
@@ -291,6 +303,8 @@ steps:
         hollow: !cel "steps.huge.result.hollow.contains('hollow heading')"
         secondCode: !cel "steps.secondCode.result.text.contains('Two codes of one row.')"
         page: !cel "steps.candidatePage.result.text.contains('Documentation of telo 0.999.0-rc.1. https://docs.telo.run/next/build/candidate\\n')"
+        heading: !cel "steps.candidatePage.result.text.contains('# Candidate')"
+        lacking: !cel "steps.candidateLacking.result.text.contains('https://docs.telo.run/build/logging\\n') && steps.candidateLacking.result.text.contains('# Logging')"
         moved: !cel "steps.candidateMoved.result.text.contains('https://docs.telo.run/next/build/logging\\n')"
         kind: !cel "parseJson(steps.candidateKind.result.text).kinds[0].url"
         current: !cel "parseJson(steps.currentKind.result.text).kinds.map(k, k.title).filter(t, t == 'Console.Beep')"
@@ -299,6 +313,8 @@ steps:
         hollow: true
         secondCode: true
         page: true
+        heading: true
+        lacking: true
         moved: true
         kind: https://docs.telo.run/next/reference/standard-library#Console.Beep
         current: []
