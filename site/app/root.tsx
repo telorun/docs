@@ -5,6 +5,7 @@ import type * as React from "react";
 import { isRouteErrorResponse, Links, Meta, Outlet } from "react-router";
 
 import type { Route } from "./+types/root";
+import { ANALYTICS_SCRIPT, ANALYTICS_SRC } from "./analytics.ts";
 import stylesheet from "./styles.css?url";
 import { THEME_SCRIPT } from "./theme.ts";
 
@@ -25,6 +26,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <Meta />
         <Links />
+        {/* Privacy-friendly analytics by Plausible; the preview is not counted. */}
+        {import.meta.env.PROD && (
+          <>
+            <script async src={ANALYTICS_SRC} />
+            <script dangerouslySetInnerHTML={{ __html: ANALYTICS_SCRIPT }} />
+          </>
+        )}
       </head>
       <body className="min-h-dvh antialiased">
         {children}
