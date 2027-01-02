@@ -2,4 +2,4 @@
 # `telo.next` follows candidates too: /next/ is built while it is a candidate of a later version
 # than `telo.current`.
 telo: { current: 0.152.2, next: 0.152.2 }
-platform: { studio-server: 0.8.2 }
+platform: { studio-server: 0.9.0 }
